@@ -3,7 +3,7 @@ import contextlib
 import pytest
 from langchain_core.exceptions import ModelRefusalError
 
-from rolewatch import employer_names, index_dedup, index_version, stops, store
+from rolewatch import employer_names, index_dedup, index_version, job_store, stops
 
 TEXT = ("Northwind builds scheduling software for clinics. You will design Go services on PostgreSQL, own them "
         "through on-call, and work with product on new features. Five years of backend experience required.")
@@ -179,9 +179,9 @@ def test_descriptions_that_differ_only_by_a_language_sign_are_different_text():
 
 
 def test_a_registry_name_for_the_same_employer_is_no_new_screening_content():
-    saved = store.screening_content({"company": "artefactlinkedin"})
-    assert saved == store.screening_content({"company": "LinkedIn Job Wrapping"}, "artefactlinkedin")
-    assert saved != store.screening_content({"company": "LinkedIn"}, "linkedin")
+    saved = job_store.screening_content({"company": "artefactlinkedin"})
+    assert saved == job_store.screening_content({"company": "LinkedIn Job Wrapping"}, "artefactlinkedin")
+    assert saved != job_store.screening_content({"company": "LinkedIn"}, "linkedin")
 
 
 @pytest.mark.parametrize("fields, board, claim", [

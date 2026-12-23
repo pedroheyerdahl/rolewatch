@@ -6,7 +6,7 @@ from langchain_core.exceptions import ModelRefusalError
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from . import ai_route, index_store, index_version, store
+from . import ai_route, index_version, index_work, job_store, store, workspace_store
 from .boards import workday
 from .boards.application import form_target
 from .config import model_configured
@@ -16,9 +16,9 @@ from .queues import (AUTOMATED, CURRENT_PROFILE_QUESTION, INBOX_OUTCOMES, JOBS, 
 from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .criteria import criteria_from, search_setup_error
-from .store import (MAX_ASSESSMENT_ATTEMPTS as MAX_ATTEMPTS, WorkspaceBlocked, check_run_cancelled, check_worker_stopping,
-                    enqueue_run, profile_data, save_profile, saved_criteria, screening_profile,
-                    workspace_blocked)
+from .job_store import MAX_ASSESSMENT_ATTEMPTS as MAX_ATTEMPTS, screening_profile
+from .store import WorkspaceBlocked, check_run_cancelled, check_worker_stopping, workspace_blocked
+from .workspace_store import enqueue_run, profile_data, save_profile, saved_criteria
 from .telemetry import ERROR_DETAIL_LIMIT, MONTHLY_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 # Assessments wait on the model, so several run at once.
@@ -28,7 +28,7 @@ CONCURRENT_ASSESSMENTS = 12
 BACKGROUND = f"""(owner.kind IS DISTINCT FROM 'search' OR owner.scheduled_for IS NOT NULL OR EXISTS (
     SELECT FROM runs r WHERE r.workspace_id=owner.workspace_id AND r.kind='search'
       AND r.finished_at<=COALESCE(owner.collection_started_at,owner.created_at)
-      AND {store.USEFUL_FINISHED_SEARCH}
+      AND {workspace_store.USEFUL_FINISHED_SEARCH}
 ))"""
 ACTIONABLE_ASSESSMENT = f"j.current_version=a.version AND {OPEN}"
 
@@ -86,9 +86,9 @@ def claim_run(conn, worker_id):
     candidate = conn.execute(f"""
         SELECT r.workspace_id,r.id,r.collection_started_at IS NULL AS first_claim FROM runs r
         JOIN rolewatch_control.workspaces w ON w.id=r.workspace_id
-        WHERE r.state='queued' AND {store.ACTIVE_WORKSPACE}
+        WHERE r.state='queued' AND {workspace_store.ACTIVE_WORKSPACE}
           AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=r.workspace_id AND active.state='running')
-        ORDER BY {store.REQUESTED_SEARCH.format(run='r')} DESC,
+        ORDER BY {job_store.REQUESTED_SEARCH.format(run='r')} DESC,
                  CASE WHEN r.collection_started_at IS NULL THEN r.scheduled_for END NULLS LAST,
                  r.kind='rescreen',r.created_at,r.workspace_id,r.id
         LIMIT 1 FOR NO KEY UPDATE OF w SKIP LOCKED FOR UPDATE OF r SKIP LOCKED
@@ -102,7 +102,7 @@ def claim_run(conn, worker_id):
         WHERE (owner.workspace_id,owner.id)=(%s,%s)
           AND NOT EXISTS (SELECT FROM runs active WHERE active.workspace_id=owner.workspace_id AND active.state='running')
         RETURNING owner.*,%s::boolean AS first_claim,
-                  {store.REQUESTED_SEARCH.format(run='owner')} AS requested,{BACKGROUND} AS background
+                  {job_store.REQUESTED_SEARCH.format(run='owner')} AS requested,{BACKGROUND} AS background
     """, (worker_id, candidate["workspace_id"], candidate["id"], candidate["first_claim"])).fetchone()
 
 
@@ -127,7 +127,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
                                   AND r.state IN ('queued','running'))
                 ORDER BY a.queued_at,a.version LIMIT %(slots)s
             ) a
-            WHERE {store.ACTIVE_WORKSPACE}
+            WHERE {workspace_store.ACTIVE_WORKSPACE}
         ), ranked AS (
             SELECT *,{priority} AS queue_priority,row_number() OVER priority AS turn,
                    first_value(recheck) OVER priority AS first_recheck
@@ -172,7 +172,7 @@ def claim_assessments(conn, worker_id, slots=CONCURRENT_ASSESSMENTS):
 
 def _claimed(conn, tasks):
     return [{**task, "input": task.pop("screening_input")}
-            for task in store.screening_inputs(conn, tasks, key="screening_input")]
+            for task in job_store.screening_inputs(conn, tasks, key="screening_input")]
 
 
 def requeue_abandoned_runs(conn):
@@ -366,7 +366,7 @@ def recheck_workday_pages(conn):
     ready = conn.execute(f"SELECT o.current_version AS version,{due} AS due {held} AND ({due} OR d.version IS NULL)").fetchall()
     if requests := [row["version"] for row in ready if not row["due"]]:
         with store.db(control=True) as control:
-            store.request_workday_pages(control, requests)
+            job_store.request_workday_pages(control, requests)
     if len(requests) == len(ready):
         return 0
     # Lock in matching's order, the profile before its jobs. Locked jobs can't move between this read and their new
@@ -389,7 +389,7 @@ def queue_policy_recheck(conn):
     if conn.execute(f"""SELECT 1 {CURRENT_OPEN_ASSESSMENTS} AND {AUTOMATED} AND a.state='complete'
                           AND a.input->>'policy' IS DISTINCT FROM %s
                           AND NOT EXISTS (SELECT FROM runs WHERE kind='rescreen' AND state='queued')
-                        LIMIT 1""", (store.POLICY,)).fetchone():
+                        LIMIT 1""", (job_store.POLICY,)).fetchone():
         run_id = enqueue_run(conn, "rescreen")
         event("run_queued", run_id=str(run_id), kind="rescreen", outcome="policy_changed")
 
@@ -445,8 +445,8 @@ def queue_jobs(conn, jobs, profile, run_id):
     current = [(row["id"], row["current_version"]) for row in conn.execute("""
         SELECT o.id,o.current_version FROM unnest(%s::bigint[]) WITH ORDINALITY wanted(id,position)
         JOIN rolewatch_index.openings o USING (id) ORDER BY position""", (openings,))]
-    return sum(store.ingest_posting(conn, opening, profile, run_id)[1]
-               for opening in index_store.match_postings(conn, current))
+    return sum(job_store.ingest_posting(conn, opening, profile, run_id)[1]
+               for opening in index_work.match_postings(conn, current))
 
 
 def rescreen_jobs(conn, profile, jobs):
@@ -560,10 +560,10 @@ def prepare_assessment(conn, task):
     if conn.execute(f"""SELECT 1 FROM jobs j JOIN assessments a ON a.job_id=j.id
                         WHERE a.version=%s AND {ACTIONABLE_ASSESSMENT}""", (task["version"],)).fetchone():
         snapshot = task["input"]
-        same_policy = snapshot.get("policy") == store.POLICY
-        posting = store.with_board_facts(snapshot["posting"], conn=conn)
-        profile = snapshot["profile"] if same_policy else store.screening_profile(snapshot["profile"])
-        version = store.assessment_version(posting, profile, store.POLICY)
+        same_policy = snapshot.get("policy") == job_store.POLICY
+        posting = job_store.with_board_facts(snapshot["posting"], conn=conn)
+        profile = snapshot["profile"] if same_policy else job_store.screening_profile(snapshot["profile"])
+        version = job_store.assessment_version(posting, profile, job_store.POLICY)
         if same_policy and version == task["version"]:
             snapshot["posting"] = posting
             if job["previous"] and (checkpoint := _screening_checkpoint(conn, task, job["previous"])):
@@ -572,14 +572,14 @@ def prepare_assessment(conn, task):
         if version == task["version"]:
             raise ValueError("Assessment policy does not match its version")
         # Keep the frozen input but restart screening under the executing policy.
-        envelope = {"posting": posting, "profile": profile, "policy": store.POLICY,
+        envelope = {"posting": posting, "profile": profile, "policy": job_store.POLICY,
                     **{key: snapshot[key] for key in ("review_fingerprint", "employer_key") if snapshot.get(key)}}
-        store.queue_assessment(conn, version, task["job_id"], task["run_id"], envelope,
+        job_store.queue_assessment(conn, version, task["job_id"], task["run_id"], envelope,
                                priority_requested=task["priority_requested"])
-        store.replace_assessment(conn, task["job_id"], task["version"], version)
+        job_store.replace_assessment(conn, task["job_id"], task["version"], version)
         mark_inbox_changed(conn)
     else:
-        store.supersede_assessment(conn, task["version"])
+        job_store.supersede_assessment(conn, task["version"])
     if task["run_id"]:
         settle_run(conn, task["run_id"])
     return False
@@ -601,14 +601,14 @@ def _screening_checkpoint(conn, task, previous_version):
     if any(key in result for key in ("detail_pending", "screening_issues", "profile_question")):
         return None
     old = previous["input"]
-    if old.get("policy") != store.POLICY or not old["profile"]:
+    if old.get("policy") != job_store.POLICY or not old["profile"]:
         return None
     profile = {**current["profile"], "criteria": {
         **criteria, "target_levels": old["profile"]["criteria"].get("target_levels", [])}}
     if (profile != old["profile"] or old.get("employer_key") != current.get("employer_key")
             or old.get("review_fingerprint") != current.get("review_fingerprint")
             or old["posting"].get(index_version.INDEX_BOARD_VERSION) != posting.get(index_version.INDEX_BOARD_VERSION)
-            or store.assessment_version(posting, profile, store.POLICY) != previous_version):
+            or job_store.assessment_version(posting, profile, job_store.POLICY) != previous_version):
         return None
     return {**{key: value for key, value in result.items() if key != "preference_score"}, "model_calls": 0}
 
@@ -706,7 +706,7 @@ def finish_assessment(conn, task, outcome: dict | Exception | None, *, issues=()
     if not _assessment_claim_valid(conn, task):
         return
     if job["current_version"] != task["version"]:
-        store.supersede_assessment(conn, task["version"])
+        job_store.supersede_assessment(conn, task["version"])
         if run_id:
             settle_run(conn, run_id)
         return

@@ -2,7 +2,7 @@
 import argparse
 
 from .auth import local_workspace_id
-from .store import migrate
+from .migrations import migrate
 
 
 def main():

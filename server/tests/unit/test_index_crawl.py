@@ -115,13 +115,13 @@ def test_a_lost_crawl_claim_stops_the_crawl(proxies, monkeypatch):
 
 
 def test_crawl_scopes_can_be_narrowed_to_pause_one_and_reject_unknown_names(monkeypatch):
-    from rolewatch import index_store
+    from rolewatch import index_sources
 
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "boards, slow")
-    assert index_store.crawl_scopes() == ("boards", "slow")
+    assert index_sources.crawl_scopes() == ("boards", "slow")
     monkeypatch.setenv("ROLEWATCH_CRAWL_SCOPES", "boards,wrokday")
     with pytest.raises(RuntimeError):
-        index_store.crawl_scopes()
+        index_sources.crawl_scopes()
 
 
 def test_a_garbage_collection_pause_of_a_second_is_logged(monkeypatch, capsys):

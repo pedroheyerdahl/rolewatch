@@ -11,9 +11,10 @@ from psycopg.types.json import Jsonb
 
 from tests.search_fixtures import claim_test_assessments, claim_test_run, expire_claims, process_next
 
-from rolewatch import api, paid_usage, screening_runs, store, worker
+from rolewatch import api, job_store, paid_usage, resume, screening_runs, store, worker, workspace_store
 from rolewatch.paid_usage import INFERENCE_CEILING
-from rolewatch.store import enqueue_run, profile_data, record_status
+from rolewatch.job_store import record_status
+from rolewatch.workspace_store import enqueue_run, profile_data
 
 from tests.search_fixtures import POSTING
 
@@ -31,7 +32,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     assert api_client.post("/api/matching/visit").status_code == 200
     run_id = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, run_id)
-    record_presence(conn, [store.posting_id(POSTING)])
+    record_presence(conn, [job_store.posting_id(POSTING)])
     screening_runs.save_run_step(conn, run_id, "index_match", "Index matching")
     screening_runs.settle_run(conn, run_id, collected=True)
     conn.execute("UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true")
@@ -42,7 +43,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     assert version_posting(conn, {**POSTING, "key": "fixture:recheck"}, profile, run_id)
     conn.execute("""UPDATE assessments SET budget_deferred=true, error=CASE WHEN job_id=%s THEN 'run_rechecks'
                     ELSE 'account_monthly' END, retry_at=now()+CASE WHEN job_id=%s THEN interval '1 hour'
-                    ELSE interval '20 days' END""", (store.posting_id({**POSTING, "key": "fixture:recheck"}),) * 2)
+                    ELSE interval '20 days' END""", (job_store.posting_id({**POSTING, "key": "fixture:recheck"}),) * 2)
     monthly = api_client.get("/api/matching").json()["checking"]
     assert monthly["delay"] == "monthly" and monthly["resumes_at"] > waiting["checking"]["resumes_at"]
     # A billing pause names missing credit, not a limit.
@@ -50,7 +51,7 @@ def test_matching_status_shows_screening_left_and_jobs_new_since_the_previous_vi
     assert api_client.get("/api/matching").json()["checking"]["delay"] == "billing"
     conn.execute("UPDATE assessments SET retry_at='infinity',budget_deferred=false")
     assert api_client.get("/api/matching").json()["checking"] == {"count": 0, "delay": None, "resumes_at": None}
-    conn.execute("DELETE FROM assessments WHERE job_id=%s", (store.posting_id({**POSTING, "key": "fixture:recheck"}),))
+    conn.execute("DELETE FROM assessments WHERE job_id=%s", (job_store.posting_id({**POSTING, "key": "fixture:recheck"}),))
     # A cancelled pass checked nothing, so the status keeps the pass before it.
     cancelled = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET created_at=now()+interval '1 second' WHERE id=%s", (cancelled,))
@@ -88,10 +89,10 @@ def test_screen_outs_name_the_setting_behind_most_of_the_checked_jobs(api_client
     postings = {name: {**POSTING, "key": f"fixture:{name}"} for name in outcomes}
     for posting in postings.values():
         assert version_posting(conn, posting, profile, run_id)
-    record_presence(conn, [store.posting_id(posting) for posting in postings.values()])
+    record_presence(conn, [job_store.posting_id(posting) for posting in postings.values()])
     screening_runs.settle_run(conn, run_id, collected=True)
     for task in claim_test_assessments(conn):
-        criterion = outcomes[next(name for name, posting in postings.items() if store.posting_id(posting) == task["job_id"])]
+        criterion = outcomes[next(name for name, posting in postings.items() if job_store.posting_id(posting) == task["job_id"])]
         screening_runs.finish_assessment(conn, task, {"outcome": "excluded", "screening_criterion": criterion}
                                                 if criterion else {"outcome": "strong"})
     assert api_client.get("/api/matching/screen-outs").json() == {
@@ -110,15 +111,15 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(conn):
 
 
 def test_billing_status_stays_in_its_workspace(pilot_client, token):
-    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
+    workspace, _ = workspace_store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace), store.db() as conn:
         run_id = enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
-        assert version_posting(conn, POSTING, store.profile_data(conn), run_id)
+        assert version_posting(conn, POSTING, workspace_store.profile_data(conn), run_id)
         conn.execute("""UPDATE assessments SET error='openai_billing',budget_deferred=true,
                      retry_at=now()+interval '10 minutes' WHERE run_id=%s""", (run_id,))
 
-    store.provision_workspace("user_bob", "bob@example.test")
+    workspace_store.provision_workspace("user_bob", "bob@example.test")
     alice, bob = token(), token("user_bob", "bob@example.test")
     assert pilot_client.get("/api/matching", headers=alice).json()["checking"]["delay"] == "billing"
     assert pilot_client.get("/api/matching", headers=bob).json()["checking"]["delay"] is None
@@ -136,7 +137,7 @@ def test_worker_recovery_preserves_budget_waits(workspace_database, profile):
             posting = {**POSTING, "key": f"fixture:{kind}"}
             assert version_posting(conn, posting, profile, run_id)
             conn.execute("""UPDATE assessments SET error=%s,budget_deferred=%s,retry_at=COALESCE(now()+%s::interval,'infinity'::timestamptz)
-                WHERE job_id=%s""", (error, deferred, delay, store.posting_id(posting)))
+                WHERE job_id=%s""", (error, deferred, delay, job_store.posting_id(posting)))
         existing_retries = conn.execute("SELECT job_id,retry_at::text FROM assessments ORDER BY job_id").fetchall()
 
     checking = TestClient(api.app).get("/api/matching").json()["checking"]
@@ -156,12 +157,12 @@ def test_a_refresh_retries_a_failed_preferences_update(api_client, conn, monkeyp
         raise ValueError("simulated preparation failure")
 
     with monkeypatch.context() as failure:
-        failure.setattr(store, "ingest_posting", fail_preparation)
+        failure.setattr(job_store, "ingest_posting", fail_preparation)
         original = enqueue_run(conn, "search")
         profile = profile_data(conn)
         assert version_posting(conn, POSTING, profile, original)
-        store.save_profile(conn, {**profile, "criteria": {"residence": "BR", "skills": ["Build systems"]}})
-        record_presence(conn, [store.posting_id(POSTING)])
+        workspace_store.save_profile(conn, {**profile, "criteria": {"residence": "BR", "skills": ["Build systems"]}})
+        record_presence(conn, [job_store.posting_id(POSTING)])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (original,))
         assert process_next(None)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "error"
@@ -185,7 +186,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
     initial_run = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile_data(conn), initial_run)
-    job_id = store.posting_id(POSTING)
+    job_id = job_store.posting_id(POSTING)
     record_presence(conn, [job_id])
     outcome = "strong"
     result = {"outcome": outcome, "location_scope": scope} if scope else {"outcome": outcome}
@@ -226,11 +227,11 @@ def test_cancelling_an_older_rescreen_keeps_the_previous_result(saves_queue_no_s
 def job_with_profile_question(conn, profile):
     initial = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, initial)
-    job_id = store.posting_id(POSTING)
+    job_id = job_store.posting_id(POSTING)
     record_presence(conn, [job_id])
     experience = "maintaining production APIs"
     question = {"experience": experience, "quote": "Required: maintaining production APIs.",
-                "fact_id": api.resume.experience_fact_id(experience)}
+                "fact_id": resume.experience_fact_id(experience)}
     version = conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s RETURNING version",
                            (Jsonb({"outcome": "needs_review", "profile_question": question}), initial)).fetchone()["version"]
     return f"/api/jobs/{job_id}", version, question
@@ -256,7 +257,7 @@ def test_rewriting_an_experience_note_releases_the_original_question(api_client,
     detail_path, version, question = job_with_profile_question
     original = {"id": question["fact_id"], "text": f"Experience with {question['experience']}."}
     before_answer = api_client.get("/api/profile").json()
-    store.save_profile(conn, {**profile, "facts": [original]})
+    workspace_store.save_profile(conn, {**profile, "facts": [original]})
     assert api_client.get(detail_path).json()["profile_question"] is None
     draft = api_client.get("/api/profile").json()
 
@@ -281,7 +282,7 @@ def test_cancelling_during_screening_discards_the_late_result_or_retry(conn, pro
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
     assert version_posting(conn, POSTING, profile, run_id)
-    record_presence(conn, [store.posting_id(POSTING)])
+    record_presence(conn, [job_store.posting_id(POSTING)])
     task, = claim_test_assessments(conn)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
@@ -344,7 +345,7 @@ def preset_jobs(conn, profile):
         else:
             result["work_location"] = {"arrangement": "remote", "places": ["Anywhere"]}
         assert version_posting(conn, posting, profile, run_id)
-        job_id = store.posting_id(posting)
+        job_id = job_store.posting_id(posting)
         record_presence(conn, [job_id])
         conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(result), job_id))
         record_status(conn, job_id, status)
@@ -358,7 +359,7 @@ def test_published_pay_uses_the_current_ad_after_a_refresh(api_client, conn, pro
     posting = {**POSTING, "description": f"Build production systems. Salary: {pay}.", "salary": "Not disclosed"}
     run = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run)
-    job_id = store.posting_id(posting)
+    job_id = job_store.posting_id(posting)
     record_status(conn, job_id, "Submitted")
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                  (Jsonb({"outcome": "plausible", "published_pay_quote": pay, "published_pay": short}), job_id))
@@ -569,5 +570,5 @@ def test_job_detail_returns_an_explicit_posting_url(api_client, conn, profile, a
     run_id = enqueue_run(conn, "search")
     assert version_posting(conn, posting, profile, run_id)
     conn.execute("UPDATE jobs SET posting=posting || %s", (Jsonb({"tracker_import": expected is None}),))
-    row = api_client.get(f"/api/jobs/{store.posting_id(posting)}").json()
+    row = api_client.get(f"/api/jobs/{job_store.posting_id(posting)}").json()
     assert row["posting_url"] == expected

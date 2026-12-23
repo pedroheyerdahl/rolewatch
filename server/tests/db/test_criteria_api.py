@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from tests.search_fixtures import (claim_test_assessments, claim_test_run, expire_claims, ingest_fixture, process_next,
                                    record_presence, screening_inputs, version_posting)
 
-from rolewatch import api, description_facts, graph, screening_runs, store, worker
+from rolewatch import api, description_facts, graph, job_store, screening_runs, store, worker, workspace_store
 from rolewatch.posting_facts import PostingFacts
 from rolewatch.queues import SCREENING_INPUT
 from rolewatch.criteria import SearchCriteria
@@ -83,9 +83,9 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     assert api_client.put("/api/companies/cover", json={"name": " Existing ", "covered": True}).status_code == 200
     url = POSTING["url"] if supported_board else "https://fixture.example/jobs/engineer"
     posting = {**POSTING, "url": url}
-    assert version_posting(conn, posting, store.profile_data(conn), store.enqueue_run(conn, "search"))
-    job_id = store.posting_id(posting)
-    store.record_status(conn, job_id, "Decided not to apply")
+    assert version_posting(conn, posting, workspace_store.profile_data(conn), workspace_store.enqueue_run(conn, "search"))
+    job_id = job_store.posting_id(posting)
+    job_store.record_status(conn, job_id, "Decided not to apply")
     path = f"/api/jobs/{job_id}/cover-company"
     company = {"name": posting["company"]}
     assert api_client.put("/api/companies/block", json={**company, "blocked": True}).status_code == 200
@@ -225,9 +225,9 @@ def test_api_keeps_criteria_and_experience_separate(saves_queue_no_search, conn,
     criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"],
                     residence="PT", salary_minimum=72000, employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
-    previous_run = store.enqueue_run(conn, "search")
-    assert version_posting(conn, POSTING, store.profile_data(conn), previous_run)
-    record_presence(conn, [store.posting_id(POSTING)])
+    previous_run = workspace_store.enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, workspace_store.profile_data(conn), previous_run)
+    record_presence(conn, [job_store.posting_id(POSTING)])
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (previous_run,))
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (previous_run,))
     response = api_client.post("/api/profile/resume/preview", content=TEXT,
@@ -286,7 +286,7 @@ def test_correcting_work_history_does_not_restore_an_older_duplicate(conn, api_c
     role = {"id": "example", "title": "Data Engineer", "company": "Example",
             "responsibilities": ["Built Snowflake pipelines."]}
     original = {"facts": [skill, duty, old_skill, note], "languages": [], "work_history": [role]}
-    store.save_profile(conn, original)
+    workspace_store.save_profile(conn, original)
 
     public = api_client.get("/api/profile").json()
     assert {f["id"] for f in public["facts"] if not f["id"].startswith("work-")} == {skill["id"], note["id"]}
@@ -295,11 +295,11 @@ def test_correcting_work_history_does_not_restore_an_older_duplicate(conn, api_c
     revised = {**role, "responsibilities": ["Maintained internal reports."]}
     stale = api_client.put("/api/profile", json={**original, "work_history": [revised]})
     assert stale.status_code == 409, stale.text
-    assert store.profile_data(conn)["work_history"] == [role]
+    assert workspace_store.profile_data(conn)["work_history"] == [role]
 
     response = api_client.put("/api/profile", json={**public, "work_history": [revised]})
     assert response.status_code == 200, response.text
-    saved = store.profile_data(conn)
+    saved = workspace_store.profile_data(conn)
     assert {f["text"] for f in saved["facts"]} == {
         skill["text"], note["text"], "Work: Data Engineer · Example", "Maintained internal reports.",
     }
@@ -334,7 +334,8 @@ def test_resume_rejects_stale_draft_with_standalone_experience(api_client):
 
 
 def test_criteria_change_rescreens_from_the_saved_facts(saves_queue_no_search, conn, api_client, monkeypatch):
-    from rolewatch.store import enqueue_run, posting_id
+    from rolewatch.job_store import posting_id
+    from rolewatch.workspace_store import enqueue_run
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'ashby:fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
@@ -397,28 +398,28 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(s
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     with store.db() as conn:
-        store.save_profile(conn, profile)
-        run_id = store.enqueue_run(conn, "search")
+        workspace_store.save_profile(conn, profile)
+        run_id = workspace_store.enqueue_run(conn, "search")
         postings = (POSTING, {**POSTING, "key": "fixture:second", "url": "https://example.test/second"})
         for posting in postings:
             assert version_posting(conn, posting, profile, run_id)
-        record_presence(conn, [store.posting_id(posting) for posting in postings])
+        record_presence(conn, [job_store.posting_id(posting) for posting in postings])
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE run_id=%s""", (run_id,))
 
     preparing, resume = Event(), Event()
-    save_posting = store.version_posting
+    save_posting = job_store.version_posting
     preparing_jobs = []
 
     def hold_preparation(conn, posting, profile, run_id, **options):
-        preparing_jobs.append(store.posting_id(posting))
+        preparing_jobs.append(job_store.posting_id(posting))
         if len(preparing_jobs) == 2:
             preparing.set()
             assert resume.wait(10)
         return save_posting(conn, posting, profile, run_id, **options)
 
-    monkeypatch.setattr(store, "version_posting", hold_preparation)
+    monkeypatch.setattr(job_store, "version_posting", hold_preparation)
     monkeypatch.setattr(worker, "RESCREEN_BATCH_SIZE", 1)
     with TestClient(api.app) as client, ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(client.put, "/api/criteria", json={**criteria, "salary_minimum": 80000})
@@ -466,10 +467,10 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
-    store.save_profile(conn, profile)
-    run_id = store.enqueue_run(conn, "search")
+    workspace_store.save_profile(conn, profile)
+    run_id = workspace_store.enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, run_id)
-    job_id = store.posting_id(POSTING)
+    job_id = job_store.posting_id(POSTING)
     record_presence(conn, [job_id])
     conn.execute("UPDATE assessments SET state=%s,result=%s::jsonb WHERE job_id=%s",
                  (state, '{"outcome":"strong"}' if state == "complete" else None, job_id))
@@ -489,7 +490,7 @@ def test_screening_refreshes_when_search_preferences_change(saves_queue_no_searc
     assert (current["version"] != original_version) is rescreen
     if rescreen:
         effective = current["input"]["profile"]["criteria"]
-        expected = store.screening_profile({"criteria": settings})["criteria"]
+        expected = job_store.screening_profile({"criteria": settings})["criteria"]
         assert all(effective[key] == expected[key] for key in preference)
         task = next(task for task in claim_test_assessments(conn) if task["version"] == current["version"])
         assert task["recheck"] is (state == "complete")
@@ -501,11 +502,11 @@ def test_screening_settings_change_preserves_saved_decision(conn, api_client, st
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
-    store.save_profile(conn, profile)
-    assert version_posting(conn, POSTING, profile, store.enqueue_run(conn, "search"))
-    job_id = store.posting_id(POSTING)
+    workspace_store.save_profile(conn, profile)
+    assert version_posting(conn, POSTING, profile, workspace_store.enqueue_run(conn, "search"))
+    job_id = job_store.posting_id(POSTING)
     record_presence(conn, [job_id])
-    store.record_status(conn, job_id, status)
+    job_store.record_status(conn, job_id, status)
     before = conn.execute("SELECT status,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assessments = conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
 
@@ -519,8 +520,8 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
-    store.save_profile(conn, profile)
-    job_id, queued = ingest_fixture(conn, POSTING, profile, store.enqueue_run(conn, "search"))
+    workspace_store.save_profile(conn, profile)
+    job_id, queued = ingest_fixture(conn, POSTING, profile, workspace_store.enqueue_run(conn, "search"))
     assert queued
     record_presence(conn, [job_id])
     version = conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"plausible"}'
@@ -528,11 +529,11 @@ def test_returning_posting_reuses_its_completed_version(conn, api_client):
     path = f"/api/jobs/{job_id}"
     for description in ("Build a new data platform.", "Lead the analytics team."):
         changed = {**POSTING, "description": description}
-        assert ingest_fixture(conn, changed, profile, store.enqueue_run(conn, "search")) == (job_id, True)
+        assert ingest_fixture(conn, changed, profile, workspace_store.enqueue_run(conn, "search")) == (job_id, True)
         conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                         WHERE state='queued'""")
 
-    refresh = store.enqueue_run(conn, "search")
+    refresh = workspace_store.enqueue_run(conn, "search")
     assert ingest_fixture(conn, POSTING, profile, refresh) == (job_id, False)
     detail = api_client.get(path).json()
     assert (detail["version"], detail["outcome"], detail["previous_assessment"]) == (version, "plausible", False)
@@ -545,13 +546,13 @@ def test_workspace_startup_preserves_saved_search_preferences(workspace_database
                 "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models",
                            "Custom data contracts"]}
     with store.db() as conn:
-        store.save_profile(conn, {**profile, "criteria": criteria})
+        workspace_store.save_profile(conn, {**profile, "criteria": criteria})
 
 
     with TestClient(api.app) as client:
         assert client.get("/api/profile").status_code == 200
     with store.db() as conn:
-        assert store.profile_data(conn)["criteria"] == criteria
+        assert workspace_store.profile_data(conn)["criteria"] == criteria
 
 
 def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_client, conn):
@@ -566,5 +567,3 @@ def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_c
     assert api_client.put("/api/criteria", json=ready).json() == ready
     assert conn.execute("SELECT kind,state FROM runs").fetchall() == [{"kind": "search", "state": "queued"}]
     assert screening_runs.queue_match(conn) is None
-
-

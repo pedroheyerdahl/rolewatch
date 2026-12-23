@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from rolewatch import api, index_harvest, index_match, index_store, paid_usage, screening_runs, source_http, store
+from rolewatch import (api, api_admin, api_jobs, api_matching, api_profile, index_harvest, index_match, index_sources,
+                       migrations, paid_usage, screening_runs, source_http, store)
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from datetime import UTC
 
@@ -52,7 +53,7 @@ def no_worker_harvest(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_crawled_feeds(monkeypatch):
     """A crawl would read the public employment-service feeds over the network. A feed test registers its feed."""
-    monkeypatch.setattr(index_store, "register_feeds", lambda conn: None)
+    monkeypatch.setattr(index_sources, "register_feeds", lambda conn: None)
 
 
 @pytest.fixture
@@ -171,7 +172,7 @@ def migrated_template(*, local):
             try:
                 with pytest.MonkeyPatch.context() as env:
                     env.setenv("DATABASE_URL", create_database(admin, name))
-                    store.migrate(provision_local=local)
+                    migrations.migrate(provision_local=local)
             except BaseException:
                 admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
                 raise
@@ -250,7 +251,8 @@ def conn(rollback_database, database_environment, local_workspace, monkeypatch):
 
 @pytest.fixture
 def api_client(monkeypatch, conn):
-    monkeypatch.setattr(api, "db", lambda: nullcontext(conn))
+    for routes in (api_jobs, api_admin, api_matching, api_profile):
+        monkeypatch.setattr(routes, "db", lambda: nullcontext(conn))
     # Entering the app lifespan would open a separate pool.
     return TestClient(api.app)
 

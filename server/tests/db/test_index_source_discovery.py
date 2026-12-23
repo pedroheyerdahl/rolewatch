@@ -10,7 +10,8 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch import index_crawl, index_dedup, index_store, paid_usage, store
+from rolewatch import (discovery_store, index_crawl, index_dedup, index_sources, migrations, paid_usage, store,
+                       workspace_store)
 from rolewatch.boards import workday
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from tests.index_fixtures import ACME_JOB, BOARD, OTHER_BOARD, crawl, index_rows, listing, openings
@@ -64,7 +65,7 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     assert boards.reads == [board("flaky")] * 2
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.harvest_rejections SET rejected_at=now()-%s",
-                     (index_store.BOARD_REJECTION_DAYS,))
+                     (index_sources.BOARD_REJECTION_DAYS,))
     boards.reads.clear()
     index_harvest.harvest("CC-MAIN-2027-04")
     assert sorted(boards.reads) == [board("broken"), board("flaky"), board("flaky"), board("gone")]
@@ -130,7 +131,7 @@ def exa_search(monkeypatch):
 
 
 def _cover_companies(*names):
-    store.migrate(provision_local=True)
+    migrations.migrate(provision_local=True)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.cursor().executemany("INSERT INTO covered_companies (key,name) VALUES (lower(%s),%s)",
                                   [(name, name) for name in names])
@@ -348,7 +349,7 @@ def test_discovery_keeps_an_exact_ashby_posting_missing_from_a_known_board(board
     job = "https://you.ashbyhq.com/Acme/extra/application"  # the board is registered as acme
     canonical = "https://jobs.ashbyhq.com/acme/extra/application"
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "ashby", board, "Acme", "harvest")
+        index_sources.register_source(conn, "ashby", board, "Acme", "harvest")
     boards.rows[board] = [{"id": "listed", "title": "Listed Engineer",
                            "jobUrl": "https://jobs.ashbyhq.com/acme/listed"}]
     _plan_data_search(monkeypatch)
@@ -365,9 +366,9 @@ def test_discovery_keeps_an_exact_ashby_posting_missing_from_a_known_board(board
     assert index_rows("SELECT checked_at IS NOT NULL AS checked FROM rolewatch_index.discovery_exact_postings") == [{"checked": True}]
     index_dedup.sign_openings(lambda: None, Counter())
     with store.db(control=True) as conn:
-        cycle, = index_store.pending_discovery_cycles(conn, timedelta(days=7))
+        cycle, = discovery_store.pending_discovery_cycles(conn, timedelta(days=7))
         assert cycle["ready"]
-        verified, _ = index_store.discovery_feedback(conn, cycle, (), 25)
+        verified, _ = discovery_store.discovery_feedback(conn, cycle, (), 25)
         assert [row["url"] for row in verified] == [canonical.removesuffix("/application")]
     with monkeypatch.context() as m:
         def unavailable(*_a, **_k):
@@ -388,16 +389,16 @@ def test_discovery_keeps_an_exact_ashby_posting_missing_from_a_known_board(board
 
 def test_discovery_accepts_a_workday_feed_read_as_crawl_evidence(disposable_database):
     with store.db(control=True) as conn:
-        source_id = index_store.register_source(conn, "workday", "https://acme.wd3.myworkdayjobs.com/wday/cxs/acme/Careers/jobs",
+        source_id = index_sources.register_source(conn, "workday", "https://acme.wd3.myworkdayjobs.com/wday/cxs/acme/Careers/jobs",
                                                 "Acme", "discovery")
-        receipt = index_store.save_discovery_search(conn, "first", "demand", "Data Engineer", [], [],
+        receipt = discovery_store.save_discovery_search(conn, "first", "demand", "Data Engineer", [], [],
                                                      demand={"key": "group"})
         conn.execute("""UPDATE rolewatch_index.discovery_searches
                         SET source_ids=ARRAY[%s]::bigint[], pending_links=NULL WHERE id=%s""",
                      (source_id, receipt["id"]))
-        assert not index_store.pending_discovery_cycles(conn, timedelta(days=7))[0]["ready"]
+        assert not discovery_store.pending_discovery_cycles(conn, timedelta(days=7))[0]["ready"]
         conn.execute("UPDATE rolewatch_index.sources SET feed_read_at=now() WHERE id=%s", (source_id,))
-        assert index_store.pending_discovery_cycles(conn, timedelta(days=7))[0]["ready"]
+        assert discovery_store.pending_discovery_cycles(conn, timedelta(days=7))[0]["ready"]
 
 
 def test_a_rate_limited_day_fails_and_the_next_check_resumes_it(disposable_database, exa_search):
@@ -434,7 +435,7 @@ def test_discovery_looks_up_companies_to_cover_no_source_lists_first(boards, exa
 
     _cover_companies("Initech", "ACME", "Newco")
     with store.db(control=True) as conn:
-        index_store.save_coverage_scorecard(conn, "audit", {"misses": [
+        discovery_store.save_coverage_scorecard(conn, "audit", {"misses": [
             {"employer": "Newco", "url": "https://job-boards.greenhouse.io/newco/jobs/3"}]})
     # The index has read Acme's board and keyed its jobs, so it lists Acme's jobs.
     boards.rows[BOARD], boards.rows[OTHER_BOARD] = [listing(1)], []
@@ -462,7 +463,7 @@ def test_discovery_looks_up_a_missed_employer_again_only_after_its_backoff(board
 
     jsonld_site.pages["https://initech.example/robots.txt"] = 404
     with store.db(control=True) as conn:
-        index_store.save_coverage_scorecard(conn, "audit", {"misses": [
+        discovery_store.save_coverage_scorecard(conn, "audit", {"misses": [
             # Initech's own site publishes no job sitemap, so only a search can find its careers page.
             {"employer": "Initech", "url": "https://initech.example/jobs/1"},
             # An ad on an aggregator's site names the aggregator, whose job sitemap holds only leads, so it still costs
@@ -524,8 +525,8 @@ def test_jsonld_crawl_keeps_aggregator_ads_as_leads_and_checks_expiry(disposable
         jsonld_site.pages[page] = jsonld_site.pages[page].replace(
             '"@type": "JobPosting"', f'"@type": "JobPosting", "validThrough": "{expiry}"')
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "jsonld", careers_sitemap, "Van der Zee Logistiek", "harvest")
-        index_store.register_source(conn, "jsonld", aggregator_sitemap, "dewolffwerkt.nl", "harvest", aggregator=True)
+        index_sources.register_source(conn, "jsonld", careers_sitemap, "Van der Zee Logistiek", "harvest")
+        index_sources.register_source(conn, "jsonld", aggregator_sitemap, "dewolffwerkt.nl", "harvest", aggregator=True)
     jsonld_site.pages[teamleider], answer = 503, jsonld_site.pages[teamleider]
     crawl(scope="slow")
     assert openings() == {"Chauffeur CE": "open", "Planner": "open", "Heftruckchauffeur": "open"}
@@ -606,14 +607,14 @@ def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_databas
     sitemap = f"{AGGREGATOR}/job_listing-sitemap.xml"
     removed_url = f"{AGGREGATOR}/vacature/hovenier-onderhoud/"
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "jsonld", sitemap, "dewolffwerkt.nl", "harvest", aggregator=True)
+        index_sources.register_source(conn, "jsonld", sitemap, "dewolffwerkt.nl", "harvest", aggregator=True)
         source = conn.execute("SELECT id,kind,url,employer AS name,aggregator FROM rolewatch_index.sources").fetchone()
     crawl(scope="slow")
     with store.db(control=True) as conn:
-        older = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
+        older = index_sources.start_crawl(conn, uuid4(), source_ids=[source["id"]])
         key = conn.execute("SELECT key FROM rolewatch_index.leads WHERE url=%s", (removed_url,)).fetchone()["key"]
     with store.db(control=True) as conn:
-        newer = index_store.start_crawl(conn, uuid4(), source_ids=[source["id"]])
+        newer = index_sources.start_crawl(conn, uuid4(), source_ids=[source["id"]])
 
     older_read, newer_read = {"started": datetime.now(UTC)}, {}
     reused = index_crawl.read_source(source, outcomes=newer_read)
@@ -658,10 +659,10 @@ def test_source_discovery_eval_scores_what_a_normal_crawl_of_the_discovered_sour
 
     def discovered(label, _budget, **_):
         with store.db(control=True) as conn:
-            assert [brief["titles"] for brief in store.active_discovery_criteria(conn)] == [["Planner"]]
-            index_store.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
+            assert [brief["titles"] for brief in workspace_store.active_discovery_criteria(conn)] == [["Planner"]]
+            index_sources.register_source(conn, "jsonld", f"{CAREERS}/vacature-sitemap.xml", "Van der Zee Logistiek",
                                         "discovery")
-            index_store.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
+            index_sources.register_source(conn, "jsonld", f"{AGGREGATOR}/job_listing-sitemap.xml", "dewolffwerkt.nl",
                                         "discovery", aggregator=True)
         return {"jsonld": {"new": 2}}  # The planner had no searches to run.
 

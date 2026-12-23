@@ -7,9 +7,11 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.search_fixtures import POSTING, claim_test_assessments, claim_test_run, process_next, refresh_index, version_posting
+from tests.search_fixtures import (POSTING, claim_test_assessments, claim_test_run, process_next, refresh_index,
+                                   version_posting)
 
-from rolewatch import api, screening_runs, stops, store, worker
+from rolewatch.config import LOCAL_WORKSPACE_ID
+from rolewatch import api, screening_runs, stops, store, worker, workspace_store
 
 CRITERIA = {"residence": "BR", "skills": ["Build pipelines"]}
 
@@ -98,10 +100,10 @@ def test_quiet_accounts_wait_and_go_first_when_the_person_returns(client, capsys
     assert client.put("/api/criteria", json=CRITERIA).status_code == 200
     finish_searches()
     with store.db() as conn:
-        run_id = store.enqueue_run(conn, "rescreen")
-        assert version_posting(conn, POSTING, store.profile_data(conn), run_id)
+        run_id = workspace_store.enqueue_run(conn, "rescreen")
+        assert version_posting(conn, POSTING, workspace_store.profile_data(conn), run_id)
         screening_runs.settle_run(conn, run_id, collected=True)
-        waiting = store.enqueue_run(conn, "rescreen")
+        waiting = workspace_store.enqueue_run(conn, "rescreen")
     if already_queued:
         refresh_index()
         worker.maintenance_tick()
@@ -150,9 +152,9 @@ def test_new_preferences_match_again_and_unchanged_ones_only_the_first_time(api_
 
 
 def test_saving_a_search_promotes_its_waiting_refresh_ahead_of_an_older_refresh(api_client, conn):
-    store.save_profile(conn, {"facts": [], "languages": [], "criteria": CRITERIA})
+    workspace_store.save_profile(conn, {"facts": [], "languages": [], "criteria": CRITERIA})
     scheduled = screening_runs.queue_match(conn, refreshed_at=datetime.now(UTC))
-    older = store.enqueue_run(conn, "search", created_at=datetime.now(UTC) + timedelta(seconds=1))
+    older = workspace_store.enqueue_run(conn, "search", created_at=datetime.now(UTC) + timedelta(seconds=1))
     conn.execute("UPDATE runs SET scheduled_for=now()-interval '1 hour' WHERE id=%s", (older,))
 
     assert api_client.put("/api/criteria", json={**CRITERIA, "skills": ["Build models"]}).status_code == 200
@@ -164,8 +166,8 @@ def test_saving_a_search_promotes_its_waiting_refresh_ahead_of_an_older_refresh(
 @pytest.mark.parametrize("scheduled", [False, True])
 def test_a_due_search_takes_priority_between_preference_update_batches(conn, monkeypatch, scheduled):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    rescreen = store.enqueue_run(conn, "rescreen")
-    store.save_profile(conn, {"facts": [], "languages": [], "criteria": CRITERIA})
+    rescreen = workspace_store.enqueue_run(conn, "rescreen")
+    workspace_store.save_profile(conn, {"facts": [], "languages": [], "criteria": CRITERIA})
 
     def prepare(*_):
         assert screening_runs.queue_match(conn, refreshed_at=datetime.now(UTC) if scheduled else None)
@@ -179,8 +181,8 @@ def test_a_due_search_takes_priority_between_preference_update_batches(conn, mon
 
 
 def test_a_refresh_requeues_a_failed_preference_update(conn, monkeypatch, profile):
-    store.save_profile(conn, {**profile, "criteria": CRITERIA})
-    failed = store.enqueue_run(conn, "rescreen")
+    workspace_store.save_profile(conn, {**profile, "criteria": CRITERIA})
+    failed = workspace_store.enqueue_run(conn, "rescreen")
     conn.execute("UPDATE runs SET state='error' WHERE id=%s", (failed,))
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
@@ -212,6 +214,4 @@ def test_an_account_still_unmatched_an_hour_after_a_refresh_is_reported(client):
     worker.maintenance_tick()
     with store.db(control=True) as conn:
         assert not stops._unmatched_refresh(conn, late)
-    assert workspace_id == store.LOCAL_WORKSPACE_ID
-
-
+    assert workspace_id == LOCAL_WORKSPACE_ID

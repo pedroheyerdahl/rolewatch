@@ -8,7 +8,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 
-from rolewatch import api, config, paid_usage, resume, store
+from rolewatch import api, api_profile, config, paid_usage, resume, store
 from rolewatch.criteria import criteria_from
 from rolewatch.resume import MAX_RESUME_TEXT, ResumeImport, SearchTargetSuggestions, docx_text, merge, preview
 
@@ -76,8 +76,8 @@ def test_resume_preview_keeps_grounded_suggestions_when_some_are_unsupported(mon
     (KeyError("private internal detail"), 500, "Internal Server Error"),
 ])
 def test_resume_preview_classifies_extraction_failures(monkeypatch, error, status, detail):
-    monkeypatch.setattr(api, "db", nullcontext)
-    monkeypatch.setattr(api, "profile_data", lambda _: PROFILE)
+    monkeypatch.setattr(api_profile, "db", nullcontext)
+    monkeypatch.setattr(api_profile, "profile_data", lambda _: PROFILE)
     stub_resume_model(monkeypatch)
     monkeypatch.setattr(resume, "invoke_openai", Mock(side_effect=error))
 
@@ -259,7 +259,7 @@ def test_reimport_refreshes_unchanged_work_and_its_matching_evidence():
 
 
 def test_imported_profile_accepts_more_than_eighty_facts():
-    from rolewatch.api import Profile
+    from rolewatch.api_profile import Profile
 
     skills = [f"Tool {index}" for index in range(79)]
     roles = [{"id": "example", "responsibilities": EVIDENCE}]
@@ -360,10 +360,10 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     }
     wanted = {"titles": ["Applied AI Engineer"], "work": ["Own production retrieval systems."]}
     calls = []
-    monkeypatch.setattr(api, "db", nullcontext)
+    monkeypatch.setattr(api_profile, "db", nullcontext)
     monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
-    monkeypatch.setattr(api, "profile_data", lambda _: profile)
-    monkeypatch.setattr(api, "saved_criteria", lambda _: {"titles": []})
+    monkeypatch.setattr(api_profile, "profile_data", lambda _: profile)
+    monkeypatch.setattr(api_profile, "saved_criteria", lambda _: {"titles": []})
 
     def structured_model(model, schema, _prompt, *, timeout, include_raw):
         assert model == config.OPENAI_MODEL
@@ -391,6 +391,6 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
 def test_search_target_suggestions_require_provider_credentials(monkeypatch):
 
     monkeypatch.setenv("OPENAI_API_KEY", " ")
-    monkeypatch.setattr(api, "db", nullcontext)
-    monkeypatch.setattr(api, "profile_data", lambda _: {})
+    monkeypatch.setattr(api_profile, "db", nullcontext)
+    monkeypatch.setattr(api_profile, "profile_data", lambda _: {})
     assert TestClient(api.app).post("/api/profile/work-suggestions", json={}).status_code == 503

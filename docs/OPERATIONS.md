@@ -89,7 +89,7 @@ For the first-matches email and stop alerts, verify a [sending domain in Resend]
 Set `ROLEWATCH_INVITE_FROM_EMAIL` to a bare address on that domain and put a
 Resend sending key on the worker.
 
-Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for three days (`store.ACTIVE_DAYS`) wait: nothing matches or screens for them until the person returns, and their search then goes first.
+Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Every active account is matched after each full boards crawl. Saving changed search preferences also queues a match. Accounts that have neither signed in nor saved anything for three days (`workspace_store.ACTIVE_DAYS`) wait: nothing matches or screens for them until the person returns, and their search then goes first.
 
 #### Daily inference ceiling
 
@@ -269,7 +269,7 @@ saved answers keep running.
 Railway runs `python -m rolewatch.pilot migrate` as the API pre-deploy command (`preDeployTimeoutSeconds` 1200);
 Compose runs it through the `migrate` service. A fresh database gets the [baseline](../server/rolewatch/baseline.sql),
 the schema at version 78, which replaced migrations 8 to 78. Later upgrades are appended to `MIGRATIONS` in
-[store.py](../server/rolewatch/store.py); keep applied ones intact. A database older than 78 is refused: upgrade it
+[migrations.py](../server/rolewatch/migrations.py); keep applied ones intact. A database older than 78 is refused: upgrade it
 first with `python -m rolewatch.pilot migrate` from commit 5d5975b, the last release with the old migrations, and
 follow that commit's OPERATIONS.md for the versions it crosses. On a new cluster the baseline grants `rolewatch_workspace` to the
 login running it, so the database administrator creates that role and grants it to the login `WITH ADMIN TRUE` first,
@@ -669,7 +669,7 @@ A board is one source however its links spell it: Greenhouse, Ashby, SmartRecrui
 case of a board ID, so their sources are unique by lower-case URL (`sources_board_key`). Lever's IDs are case-sensitive.
 
 The worker crawls every active index source at 05:00 and 17:00 UTC, in three runs per slot (`crawl_runs.scope`): boards, slow sites and Workday. The slow sites are the kinds that read every posting's page,
-often minutes to half an hour per site (`index_store.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
+often minutes to half an hour per site (`index_sources.SLOW_KINDS`: iCIMS, Oracle, Taleo, JSON-LD sites, Teamtailor,
 Breezy). The boards run reads every other source, ends in a few hours, then deduplicates, embeds and stores the
 coverage scorecard. It reads in lanes: each platform host (a host with at least 20 active
 sources, such as Greenhouse's API, read eight requests at a time) and one shared
@@ -700,7 +700,7 @@ workspace search admission stopped for a full adapter suspension because new
 subscriptions can register active sources. To roll back
 a registry harvest, retire the affected sources with origin `harvest`.
 To stop new deduplication merges, deploy a worker that skips
-`index_dedup.dedup_new_openings`. Reverse affected merges with `index_store.unmerge_opening`.
+`index_dedup.dedup_new_openings`. Reverse affected merges with `index_openings.unmerge_opening`.
 
 The slow sites and Workday runs roll: each reads its sites the least recently read in full first, and when the next
 slot comes it starts no new sites, reads in flight save what they fetched as partial reads, and the run ends

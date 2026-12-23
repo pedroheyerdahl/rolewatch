@@ -3,9 +3,9 @@ from tests.search_fixtures import ingest_fixture, record_presence
 import pytest
 from psycopg.types.json import Jsonb
 
-from rolewatch.api import TITLE_CLOSENESS
+from rolewatch.api_jobs import TITLE_CLOSENESS
 from rolewatch.evals.targets.screening import title_closeness
-from rolewatch.store import profile_data, save_profile
+from rolewatch.workspace_store import profile_data, save_profile
 
 
 @pytest.fixture
@@ -103,7 +103,7 @@ def test_target_level_badge_follows_current_settings_for_saved_assessments(saves
 
 def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(api_client, conn, profile):
     from rolewatch.graph import BoilerplateBlock, review_content
-    from rolewatch.store import enqueue_run
+    from rolewatch.workspace_store import enqueue_run
     from tests.search_fixtures import POSTING
 
     duties = ("Own the production pipelines that ingest varied source feeds and serve analytical models. "

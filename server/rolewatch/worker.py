@@ -25,16 +25,18 @@ from psycopg.errors import LockNotAvailable
 from psycopg_pool import PoolTimeout
 
 from . import (closure_audit, index_cascade, index_crawl, index_dedup, index_facts, index_harvest, index_match,
-               index_retention, index_store, read_reuse, screening_runs, source_discovery, stops, web_bot_auth, workday_feed)
+               index_retention, index_sources, index_store, read_reuse, screening_runs, source_discovery, stops,
+               web_bot_auth, workday_feed)
 from .config import (INDEX_WORKSPACE_ID, admin_subject, model_configured, pilot_enabled, source_discovery_daily_usd,
                      validate_pilot_limits, workday_feed_enabled)
 from .graph import ScreeningAttempt, build_graph
 from .emails import email_configured, send_first_matches_email
 from .paid_usage import PaidCallNeeded, PaidUsageLimit, background_work, bind_provider_claim_check, saved_answers_only
-from .store import (ACTIVE_WORKSPACE, WorkspaceBlocked, bind_connection_pool, bind_run_claim,
-                    bind_workspace, check_run_cancelled, connection_pool, db, drain_worker, owner_gone, profile_data,
-                    refresh_due_workspaces, require_database_schema, stop_worker_work_on_exit, worker_draining,
+from .migrations import require_database_schema
+from .store import (WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace, check_run_cancelled,
+                    connection_pool, db, drain_worker, owner_gone, stop_worker_work_on_exit, worker_draining,
                     worker_slot, worker_stopping)
+from .workspace_store import ACTIVE_WORKSPACE, profile_data, refresh_due_workspaces
 from .telemetry import context, event, failure_reason, stage
 
 
@@ -239,7 +241,7 @@ def maintenance_tick():
         interrupted = conn.execute(f"""SELECT DISTINCT workspace_id FROM assessments
                                        WHERE {screening_runs.ABANDONED_ASSESSMENT}""").fetchall()
         # Every index refresh matches each active account once, as soon as the refresh ends.
-        refresh = index_store.latest_crawl(conn)
+        refresh = index_sources.latest_crawl(conn)
         due = refresh_due_workspaces(conn, refresh["finished_at"]) if refresh else {}
 
     for run in recovered:
@@ -404,7 +406,7 @@ def background_jobs(worker_id, admin, send_emails):
         Job("board_facts_refresh", index_facts.refresh_board_facts, each_tick),
         # Each scope reads in a run of its own, so slow sites and Workday never hold up the other boards.
         *(Job(f"crawl_{scope}", partial(index_crawl.crawl_tick, worker_id, scope), each_tick, "index_crawl_failed")
-          for scope in index_store.crawl_scopes()),
+          for scope in index_sources.crawl_scopes()),
         Job("index_facts", index_facts.poll_index_facts, facts_due, "index_facts_failed"),
         Job("embeddings", index_crawl.embed_tick, while_progressing, "index_embedding_failed"),
         Job("dedup", index_dedup.dedup_tick, while_progressing, "index_dedup_failed"),
@@ -590,7 +592,7 @@ def main():
     web_bot_auth.signing_key()
     index_cascade.candidate_limit()
     index_cascade.title_triage_enabled()
-    index_store.crawl_scopes()
+    index_sources.crawl_scopes()
     local = not pilot_enabled()
     validate_pilot_limits()
     logging.basicConfig(level=logging.WARNING)

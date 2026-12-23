@@ -10,10 +10,9 @@ from psycopg import Error as DatabaseError
 
 from .config import LOCAL_WORKSPACE_ID, admin_subject, pilot_enabled
 from .emails import FIRST_MATCHES
-from .store import (
-    SignupCapacityReached, WorkspaceBlocked, bind_workspace, provision_workspace,
-    record_workspace_activity, workspace_id_for_subject,
-)
+from .store import WorkspaceBlocked, bind_workspace
+from .workspace_store import (SignupCapacityReached, provision_workspace, record_workspace_activity,
+                              workspace_id_for_subject)
 from .telemetry import context, event
 
 EXISTING_SESSION_PATH = "/api/session/existing"

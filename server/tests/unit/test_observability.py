@@ -13,7 +13,7 @@ from psycopg import OperationalError
 import pytest
 from pydantic import ValidationError, create_model
 
-from rolewatch import api, paid_usage, resume, telemetry, title_triage
+from rolewatch import api, api_profile, paid_usage, resume, telemetry, title_triage
 from rolewatch.store import WorkspaceBlocked
 
 REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
@@ -49,8 +49,8 @@ def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys):
     model.invoke.return_value = {"parsed": None}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
-    monkeypatch.setattr(api, "db", nullcontext)
-    monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [{"id": "skill-python", "text": "Skill: Python"}]})
+    monkeypatch.setattr(api_profile, "db", nullcontext)
+    monkeypatch.setattr(api_profile, "profile_data", lambda _: {"facts": [{"id": "skill-python", "text": "Skill: Python"}]})
     monkeypatch.setattr(resume, "structured_model", lambda *_args, **_kwargs: model)
 
     response = TestClient(api.app).post("/api/profile/work-suggestions", json={"prompt": "Focus on data engineering"},
@@ -74,9 +74,9 @@ def test_resume_preview_logs_rejected_suggestion_without_document_text(monkeypat
         {"source": "Led a Kubernetes migration.", "rewrite": "Migrated workloads to Kubernetes."},
     ]}], "skills": ["Python"]}
     monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
-    monkeypatch.setattr(api, "db", nullcontext)
-    monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [], "languages": []})
-    monkeypatch.setattr(api.resume, "structured_model", lambda *_a, **_kw: reader)
+    monkeypatch.setattr(api_profile, "db", nullcontext)
+    monkeypatch.setattr(api_profile, "profile_data", lambda _: {"facts": [], "languages": []})
+    monkeypatch.setattr(resume, "structured_model", lambda *_a, **_kw: reader)
 
     response = TestClient(api.app).post("/api/profile/resume/preview", content=f"{title}\n{source}",
                                         headers={"content-type": "text/plain", "x-request-id": REQUEST_ID})

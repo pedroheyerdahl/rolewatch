@@ -12,9 +12,9 @@ from uuid import UUID
 from openai import RateLimitError
 from psycopg import sql
 
-from ... import eligibility, index_cascade, index_match, index_text, index_version, store
+from ... import eligibility, index_cascade, index_match, index_text, index_version, store, workspace_store
 from ...config import admin_subject
-from ...criteria import stage_brief
+from ...criteria import criteria_from, stage_brief
 from ...posting_facts import PostingFacts
 from ...queues import APPLICATIONS, DECIDED, INBOX_ASSESSMENT, JOBS, SKIPPED, TO_REVIEW
 from ...paid_usage import replay_provider_calls
@@ -275,11 +275,11 @@ def _board_eligibility(conn, settings, positives):
 def build(workspace, *, filtered=False):
     """Freeze the current brief, open index inputs, and exact-identity labeled openings."""
     if workspace is None:
-        workspace = store.workspace_id_for_subject(admin_subject()) if admin_subject() else None
+        workspace = workspace_store.workspace_id_for_subject(admin_subject()) if admin_subject() else None
     if workspace is None:
         raise ValueError("Set ROLEWATCH_ADMIN_SUBJECT or pass --workspace for the owner of the saved brief.")
     with store.bind_workspace(workspace), store.db(read_snapshot=True) as conn:
-        criteria = store.saved_criteria(conn)
+        criteria = workspace_store.saved_criteria(conn)
         brief = stage_brief(criteria, "index_match")
         if not (brief["titles"] or brief["skills"]):
             raise ValueError("The selected workspace has no target work in its Search Brief.")
@@ -439,7 +439,7 @@ def audit(workspace, labels, *, rank=True):
         profile, settings = index_cascade.workspace_settings()
     started = monotonic()
     openings = labels["positive"] | labels["dismissed"]
-    vectors = index_match.query_vectors(store.criteria_from(profile)) if rank else None
+    vectors = index_match.query_vectors(criteria_from(profile)) if rank else None
     steps = index_match.fact_steps()
     with store.db(control=True, read_snapshot=True) as conn:
         if rank:

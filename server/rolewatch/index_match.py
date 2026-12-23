@@ -11,7 +11,7 @@ from openai import OpenAIError
 from psycopg import sql
 from psycopg.errors import QueryCanceled
 
-from . import description_facts, index_store, index_text, index_version
+from . import description_facts, index_text, index_version, index_work
 from .ai_steps import digests
 from .config import INDEX_WORKSPACE_ID, daily_ceilings
 from .content_hash import code_revision, digest
@@ -173,21 +173,21 @@ def embed_openings(check_cancelled):
     if not daily_ceilings(datetime.now(UTC).date())[1]:
         return 0
 
-    before, total, error = index_store.NEWEST_WORK, 0, None
+    before, total, error = index_work.NEWEST_WORK, 0, None
     model = embedding_model()
     pending = set()
     with (bind_workspace(INDEX_WORKSPACE_ID), bind_provider_claim_check(None), daily_budget(EMBEDDING_BUDGET),
           ThreadPoolExecutor(max_workers=EMBEDDING_CONCURRENCY) as pool):
         with db(control=True) as conn:
-            index_store.queue_all_on_change(conn, "embeddings", model)
+            index_work.queue_all_on_change(conn, "embeddings", model)
         while error is None:
             check_cancelled()
             with db(control=True) as conn:
-                if not (work := index_store.opening_work(conn, "embeddings", EMBEDDING_BATCH, before)):
+                if not (work := index_work.opening_work(conn, "embeddings", EMBEDDING_BATCH, before)):
                     break
                 before = work[-1]["id"]
                 if not (page := _versions_to_embed(conn, work, model)):
-                    index_store.finish_opening_work(conn, "embeddings", work)
+                    index_work.finish_opening_work(conn, "embeddings", work)
             if page:
                 pending.add(pool.submit(copy_context().run, _embed_page, page, work, model, check_cancelled))
             if len(pending) >= EMBEDDING_CONCURRENCY:
@@ -228,7 +228,7 @@ def _embed_page(page, work, model, check_cancelled):
                   for key, vector in sorted(zip(keys[offset:end], vectors, strict=True), key=lambda pair: pair[0])])
         offset = end
     with db(control=True) as conn:
-        index_store.finish_opening_work(conn, "embeddings", work)
+        index_work.finish_opening_work(conn, "embeddings", work)
     return offset, None
 
 
@@ -263,7 +263,7 @@ def _pool_params(conn, settings, *, excluded=()):
     lists, = bounded(conn, KEY_LISTS, {"search_keys": search_keys(settings)})
     # Pass the scan horizon as a value so PostgreSQL can estimate how few reads a recent scan missed.
     scan = bounded(conn, "SELECT snapshot_xmin FROM rolewatch_index.location_keys_scan", {})
-    stale = bounded(conn, index_store.STALE_KEY_OPENINGS, {
+    stale = bounded(conn, index_work.STALE_KEY_OPENINGS, {
         "steps": list(fact_steps()), "horizon": scan[0]["snapshot_xmin"],
     }) if scan else []
     return {"excluded": list(excluded), "excluded_lists": lists["excluded_lists"],
@@ -374,7 +374,7 @@ def location_key_rows(conn, opening_ids):
     return [(row["id"], row["version"], row["saved"],
              *location_keys(facts))
             for page in batched(opening_ids, MATCH_PAGE)
-            for row, board, saved in index_store.match_facts(conn, page, (location, detail))
+            for row, board, saved in index_work.match_facts(conn, page, (location, detail))
             if row["batchable"]
             for facts in (index_facts(board, saved.get(location), saved.get(detail)),)]
 
@@ -394,7 +394,7 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
     while page := tuple(islice(order, page_size)):
         checked += len(page)
         page_size = min(MATCH_PAGE, checked)
-        for row, board, saved in index_store.match_facts(conn, page, steps):
+        for row, board, saved in index_work.match_facts(conn, page, steps):
             result = check(index_facts(board, saved.get(location), saved.get(detail)), settings)
             ref = row["id"], row["version"]
             if (row["batchable"] and detail_candidates is not None and result.outcome == "continue" and detail not in saved
@@ -417,7 +417,7 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
     excluded = []
     if workspace is not None:
         with bind_workspace(workspace), db() as conn:
-            excluded = index_store.decided_openings(conn)
+            excluded = index_work.decided_openings(conn)
     title_count = len(brief.get("titles", [])) if focus_slots and brief.get("skills") else 0
     vectors = query_vectors(brief, include_titles=True) if title_count else query_vectors(brief)
     focused = vectors[title_count:] if title_count else []
@@ -464,16 +464,16 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
                   candidates=len(candidates), limit=limit)
         found = {opening for opening, _ in candidates}
         if workspace is not None:
-            covered = index_store.covered_openings(conn, workspace, [*excluded, *found])
+            covered = index_work.covered_openings(conn, workspace, [*excluded, *found])
             candidates += [ref for ref, result in checked_openings(
                 conn, covered, settings, steps, limit=limit, detail_candidates=detail_candidates)
                 if result.outcome == "continue"]
-        postings = [row | {"ranked": row["id"] in found} for row in index_store.match_postings(conn, candidates)]
+        postings = [row | {"ranked": row["id"] in found} for row in index_work.match_postings(conn, candidates)]
     if detail_candidates is not None:
         # A ranked remote posting with no stated hiring area may name applicant requirements that place it.
         detail_due = [ref for row in postings if (ref := (row["id"], row["version"])) in detail_candidates
                       and description_facts.needs_detail_read(row["posting"]["description"])]
         if detail_due:
             with db(control=True) as conn:
-                index_store.demand_detail_reads(conn, detail_due)
+                index_work.demand_detail_reads(conn, detail_due)
     return postings

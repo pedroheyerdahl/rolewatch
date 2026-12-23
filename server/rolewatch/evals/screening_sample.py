@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import timedelta, UTC
 
 from ..queues import SCREENING_INPUT, SCREENING_TEXT
-from ..store import identity_keys, screening_inputs
+from ..job_store import identity_keys, screening_inputs
 from ..text import text_key
 from .recordings import private_path, write_json
 

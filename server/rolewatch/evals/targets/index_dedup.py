@@ -7,7 +7,7 @@ from datetime import timedelta
 from itertools import batched
 from pathlib import Path
 
-from ... import index_dedup, index_store, index_version, store
+from ... import index_dedup, index_openings, index_version, store
 from ..recordings import PRIVATE_EVALS, private_path, write_json
 from ..scorecard import completed
 from ._panel import case_input, read_panel
@@ -81,7 +81,7 @@ def build(per_band, seed=0):
             ORDER BY employer_key,role_key,md5(id::text||%s)""", (str(seed),))]
         random.Random(seed).shuffle(openings)
         for batch in batched(openings, index_dedup.DEDUP_BATCH):
-            found = index_store.dedup_pairs(conn, batch, timedelta(days=index_dedup.DEDUP_CLOSED_DAYS))
+            found = index_openings.dedup_pairs(conn, batch, timedelta(days=index_dedup.DEDUP_CLOSED_DAYS))
             ids = sorted({opening_id for pair in found for opening_id in pair})
             boards = {row["opening_id"]: set(row["boards"]) for row in conn.execute(
                 """SELECT opening_id,array_agg(DISTINCT source_id) AS boards FROM rolewatch_index.posting_presence
@@ -89,7 +89,7 @@ def build(per_band, seed=0):
             postings = {row["id"]: {**index_dedup.comparable(row["posting"], index_dedup.board_facts(row)),
                                     "opening_id": row["id"], "boards": boards.get(row["id"], set()),
                                     "board_facts": index_dedup.board_facts(row)}
-                        for row in index_store.dedup_postings(conn, ids)} if ids else {}
+                        for row in index_openings.dedup_postings(conn, ids)} if ids else {}
             olders = {}
             for new, old in found:
                 olders.setdefault(new, []).append(postings[old])

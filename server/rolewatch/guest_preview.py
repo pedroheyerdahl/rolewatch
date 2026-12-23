@@ -25,7 +25,9 @@ from .graph import ScreeningAttempt
 from .paid_usage import GUEST_PREVIEW_BUDGET, PaidUsageLimit, daily_budget
 from .posting_facts import PostingFacts, WorkArrangement
 from .telemetry import event, failure_reason
-from .store import bind_workspace, card_pay, db, profile_data, save_profile, screening_envelope
+from .job_store import card_pay, screening_envelope
+from .store import bind_workspace, db
+from .workspace_store import profile_data, save_profile
 
 # Screen a shortlist first. Keep the rest of the ranked pool for previews with too few matches.
 MAX_CANDIDATES = 65

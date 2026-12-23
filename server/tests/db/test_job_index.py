@@ -17,9 +17,10 @@ from fastapi.testclient import TestClient
 from psycopg.errors import InsufficientPrivilege, QueryCanceled
 from psycopg.types.json import Jsonb
 
-from rolewatch import (ai_steps, api, closure_audit, description_facts, employer, employer_names, graph, guest_preview, index_crawl,
-                       index_dedup, index_match, index_retention, index_store, index_text, index_version, paid_usage,
-                       read_reuse, screening_runs, source_http, stops, store)
+from rolewatch import (ai_steps, api, api_profile, closure_audit, description_facts, employer, employer_names, graph,
+                       guest_preview, index_crawl, index_dedup, index_match, index_openings, index_retention,
+                       index_sources, index_store, index_text, index_version, index_work, job_store, paid_usage,
+                       read_reuse, screening_runs, source_http, stops, store, workspace_store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
 from rolewatch.collector import PartialBoardRead, collect
@@ -27,10 +28,8 @@ from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_
 from rolewatch.evals.targets import screening
 from rolewatch.index_match import ensure_search_indexes
 from rolewatch.posting_facts import Claim, Fact, PostingFacts, WorkOption
-from tests.index_fixtures import (
-    ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting, index_postings, index_rows, list_posting, listing, openings,
-    workday_posting,
-)
+from tests.index_fixtures import (ACME_JOB, BOARD, OTHER_BOARD, SLOT, WVU_SITES, claim, crawl, index_posting,
+                                  index_postings, index_rows, list_posting, listing, openings, workday_posting)
 from tests.saved_feeds import ATS_FEEDS, saved_feed
 from tests.search_fixtures import ingest_fixture
 
@@ -85,7 +84,7 @@ def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
-        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        workspace_store.initialize_workspace(conn, LOCAL_WORKSPACE_ID)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,restore_override,opening_id)
                         SELECT 'two','Engineer 2','Acme',%s,'v1','{"raw":{}}','{"restored_from":"skipped"}',id
@@ -147,7 +146,7 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
                               (ids["Engineer 2"], index_text.digest(long_text.strip()), ids["Engineer 1"])).fetchone()["read_digest"]
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
-        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        workspace_store.initialize_workspace(conn, LOCAL_WORKSPACE_ID)
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         # An application pins Engineer 3. Its job and a saved screening each name a text no version names.
         own = index_text.save(conn, ["A text the job saved.", "A text its screening read."])
@@ -288,10 +287,10 @@ def test_a_large_drop_closes_only_when_a_later_complete_read_confirms_it(boards)
 def test_five_failed_reads_pause_a_source(boards):
     boards.rows[BOARD] = OSError("Board unavailable")
     with stops.recording():
-        for crawl_number in range(index_store.SOURCE_FAILURE_LIMIT):
+        for crawl_number in range(index_sources.SOURCE_FAILURE_LIMIT):
             crawl(12 * crawl_number)
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
-    assert source == {"consecutive_failures": index_store.SOURCE_FAILURE_LIMIT, "state": "paused"}
+    assert source == {"consecutive_failures": index_sources.SOURCE_FAILURE_LIMIT, "state": "paused"}
     # The alert names the source's kind and error, so the digest says what stopped and why.
     assert index_rows("SELECT reason FROM rolewatch_control.stops WHERE kind='index_source_paused'") == [
         {"reason": "repeated_failures: greenhouse (OSError)"}]
@@ -299,15 +298,15 @@ def test_five_failed_reads_pause_a_source(boards):
     crawl(60)
     assert boards.reads.count(BOARD) == reads
     # A day after it paused it is read again, and once more it fails, then a week after that.
-    age_source(index_store.PAUSED_FIRST_RETRY + timedelta(hours=1))
+    age_source(index_sources.PAUSED_FIRST_RETRY + timedelta(hours=1))
     crawl(72)
     assert boards.reads.count(BOARD) == reads + 1
-    age_source(index_store.PAUSED_FIRST_RETRY + timedelta(hours=1))
+    age_source(index_sources.PAUSED_FIRST_RETRY + timedelta(hours=1))
     crawl(84)
     assert boards.reads.count(BOARD) == reads + 1
     # A complete read resumes it.
     boards.rows[BOARD] = [listing(1)]
-    age_source(index_store.PAUSED_RETRY + timedelta(hours=1))
+    age_source(index_sources.PAUSED_RETRY + timedelta(hours=1))
     crawl(96)
     source, = index_rows("SELECT consecutive_failures,state FROM rolewatch_index.sources WHERE url=%s", BOARD)
     assert source == {"consecutive_failures": 0, "state": "active"} and openings() == {"Engineer 1": "open"}
@@ -316,10 +315,10 @@ def test_five_failed_reads_pause_a_source(boards):
 def test_boards_keep_being_read_while_their_whole_platform_is_down(boards):
     urls = [f"https://boards-api.greenhouse.io/v1/boards/employer{number}/jobs"
             for number in range(index_store.PLATFORM_DOWN_BOARDS + 1)]
-    limit = index_store.SOURCE_FAILURE_LIMIT
+    limit = index_sources.SOURCE_FAILURE_LIMIT
     with store.db(control=True) as conn:
         for url in urls:
-            index_store.register_source(conn, "greenhouse", url, "Acme", "workspace")
+            index_sources.register_source(conn, "greenhouse", url, "Acme", "workspace")
             boards.rows[url] = OSError("Platform unavailable")
         # Every board is one failure from its pause, and the last one paused earlier and is due its weekly retry.
         conn.execute("UPDATE rolewatch_index.sources SET consecutive_failures=%s,updated_at=now()-interval '8 days'",
@@ -343,14 +342,14 @@ def test_a_board_gone_for_over_a_week_retires_and_closes_its_postings(boards):
     crawl()
     boards.rows[BOARD] = HTTPError(BOARD, 404, "Not Found", None, None)
     with stops.recording():
-        for crawl_number in range(1, index_store.SOURCE_FAILURE_LIMIT + 1):
+        for crawl_number in range(1, index_sources.SOURCE_FAILURE_LIMIT + 1):
             crawl(12 * crawl_number)
         # The retry a day after the pause leaves it paused and its posting open; the weekly retry after it retires it.
-        age_source(index_store.PAUSED_FIRST_RETRY + timedelta(hours=1))
+        age_source(index_sources.PAUSED_FIRST_RETRY + timedelta(hours=1))
         crawl(84)
         assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "paused"}]
         assert openings() == {"Engineer 1": "open"}
-        age_source(index_store.PAUSED_RETRY + timedelta(hours=1))
+        age_source(index_sources.PAUSED_RETRY + timedelta(hours=1))
         crawl(96)
     assert index_rows("SELECT state FROM rolewatch_index.sources WHERE url=%s", BOARD) == [{"state": "retired"}]
     assert openings() == {"Engineer 1": "closed"}
@@ -433,8 +432,8 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
     sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(4)]
     with store.db(control=True) as conn:
         for number, url in enumerate(sites):
-            index_store.register_source(conn, "workday", url, f"T{number}", "harvest")
-        index_store.register_source(conn, "icims", ICIMS_BOARD, "Cook Medical", "harvest")
+            index_sources.register_source(conn, "workday", url, f"T{number}", "harvest")
+        index_sources.register_source(conn, "icims", ICIMS_BOARD, "Cook Medical", "harvest")
         # Site 1 was never read in full, site 2 was read before site 0.
         conn.execute("""UPDATE rolewatch_index.sources SET last_complete_read=CASE url WHEN %s THEN now()-interval '1 hour'
                             WHEN %s THEN now()-interval '2 hours' END WHERE kind='workday'""", (sites[0], sites[2]))
@@ -453,7 +452,7 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
             raise PartialBoardRead(fetched, source_http.ReadStopped(source["url"]))
         return []
 
-    monkeypatch.setattr(index_store, "due_slot", lambda now: due[0])
+    monkeypatch.setattr(index_sources, "due_slot", lambda now: due[0])
     monkeypatch.setattr(index_crawl, "read_source", read)
     monkeypatch.setattr(source_http, "PROXY_OPENERS", ())  # One lane, so the reads go in queue order.
     monkeypatch.setenv("ROLEWATCH_WORKDAY_FEED", "on")
@@ -485,22 +484,22 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
 def test_a_subset_crawl_reads_only_the_chosen_sources_and_leaves_the_scheduled_crawl_whole(boards, monkeypatch):
     boards.rows[BOARD] = [listing(1)]
     acme, = index_rows("SELECT id FROM rolewatch_index.sources WHERE url=%s", BOARD)
-    monkeypatch.setattr(index_store, "PLATFORM_HOST_SOURCES", 2)  # Acme and Globex share Greenhouse's host.
+    monkeypatch.setattr(index_sources, "PLATFORM_HOST_SOURCES", 2)  # Acme and Globex share Greenhouse's host.
     run, totals = index_crawl.crawl_subset(source_ids=[acme["id"]])
     assert boards.reads == [BOARD] and totals["new_openings"] == 1
     report, = index_rows("SELECT state,write_ms FROM rolewatch_index.crawl_steps WHERE run_id=%s", run["id"])
     assert report["state"] == "complete" and report["write_ms"] is not None
     with store.db(control=True) as conn:
-        assert index_store.index_summary(conn)["new_on_last_crawl"] == 0
+        assert index_sources.index_summary(conn)["new_on_last_crawl"] == 0
         # A subset of one paces its reads as the full crawl does.
         run = {"id": 0, "source_ids": None, "scope": "boards"}
-        assert [source["platform"] for source in index_store.crawl_sources(conn, run)] == [True, True]
-        interrupted = index_store.start_crawl(conn, uuid4(), source_ids=[acme["id"]])
+        assert [source["platform"] for source in index_sources.crawl_sources(conn, run)] == [True, True]
+        interrupted = index_sources.start_crawl(conn, uuid4(), source_ids=[acme["id"]])
     boards.reads.clear()
     crawl()
     assert sorted(boards.reads) == sorted([BOARD, OTHER_BOARD])
     with store.db(control=True) as conn:
-        resumed = index_store.claim_crawl(conn, uuid4(), "boards")
+        resumed = index_sources.claim_crawl(conn, uuid4(), "boards")
     assert resumed["id"] == interrupted["id"]
 
 
@@ -509,7 +508,7 @@ def test_index_posting_matches_a_board_read_for_workspace_ingestion(disposable_d
     case = next(case for case in ATS_FEEDS if case["kind"] == kind)
     read = saved_feed(monkeypatch, case)[0]
     with store.db(control=True) as conn:
-        index_store.register_source(conn, kind, case["board"], read["company"], "workspace")
+        index_sources.register_source(conn, kind, case["board"], read["company"], "workspace")
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     crawl()
     indexed, = index_postings("""SELECT v.posting,v.description_digest,v.version,b.facts AS board_facts
@@ -523,7 +522,7 @@ def test_index_posting_matches_a_board_read_for_workspace_ingestion(disposable_d
     def ingest(posting):
         with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
             with conn.transaction(force_rollback=True):
-                run_id = store.enqueue_run(conn, "search")
+                run_id = workspace_store.enqueue_run(conn, "search")
                 job_id, _ = ingest_fixture(conn, posting, profile, run_id)
                 return conn.execute("""SELECT id,current_version,review_fingerprint,posting-'raw' AS posting
                                        FROM jobs WHERE id=%s""", (job_id,)).fetchone()
@@ -531,13 +530,13 @@ def test_index_posting_matches_a_board_read_for_workspace_ingestion(disposable_d
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'rolewatch:local')",
                      (LOCAL_WORKSPACE_ID,))
-        store._initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        workspace_store.initialize_workspace(conn, LOCAL_WORKSPACE_ID)
     assert ingest(indexed["posting"]) == ingest(read)
 
 
 def test_workspaces_read_the_index_but_cannot_write_it(disposable_database):
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", BOARD, "Acme", "workspace")
         conn.execute("INSERT INTO rolewatch_control.workspaces (id,auth_subject) VALUES (%s,'user_alice')",
                      (LOCAL_WORKSPACE_ID,))
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
@@ -558,7 +557,7 @@ def test_index_workspace_is_never_claimed_or_counted_as_a_user(disposable_databa
     with store.db(control=True) as conn:
         assert screening_runs.claim_run(conn, uuid4()) is None
         assert screening_runs.claim_assessments(conn, uuid4()) == []
-        assert not store._pilot_at_capacity(conn, 1)
+        assert not workspace_store.pilot_at_capacity(conn, 1)
     # Replay and local mode see a database with only the index workspace as empty.
     with pytest.raises(ValueError, match="No workspace exists"):
         screening.replay_workspace_id(None)
@@ -585,7 +584,7 @@ def test_crawl_reads_details_only_for_requisitions_the_index_lacks_or_read_long_
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
 
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
+        index_sources.register_source(conn, "oracle", ORACLE_BOARD, "Acme", "workspace")
     crawl(scope="slow")
     assert sorted(detail_reads) == ["1", "2"]
 
@@ -669,7 +668,7 @@ def jobstream(boards, monkeypatch):
     monkeypatch.setattr(source_http, "fetch_json", fetch)
     monkeypatch.setattr(index_crawl, "model_configured", lambda: False)
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "jobtech", jobtech.FEED, "Arbetsförmedlingen", "feed")
+        index_sources.register_source(conn, "jobtech", jobtech.FEED, "Arbetsförmedlingen", "feed")
     return state
 
 
@@ -767,7 +766,7 @@ def test_a_verified_direct_link_resolves_to_one_opening(jobstream, boards, late)
     assert len(merges) == (late == "feed")
     if merges:
         with store.db(control=True) as conn:
-            assert index_store.unmerge_opening(conn, merges[0]["opening_id"])
+            assert index_openings.unmerge_opening(conn, merges[0]["opening_id"])
         assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE title=%s AND state='open'",
                           title) == [{"n": 2}]
         # The reversed merge keeps them apart when the feed lists the ad again.
@@ -880,10 +879,10 @@ def test_a_failure_paused_change_feed_resumes_only_once_its_whole_read_finishes(
     with store.db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_index.sources SET state='paused',consecutive_failures=%s,
                             last_complete_read=now()-interval '3 hours' WHERE kind='jobtech'""",
-                     (index_store.SOURCE_FAILURE_LIMIT,))
+                     (index_sources.SOURCE_FAILURE_LIMIT,))
     for hour, state in ((12, "paused"), (24, "active")):
         before = feed_source()["last_complete_read"]
-        age_source(index_store.PAUSED_RETRY + timedelta(hours=1), jobtech.FEED)
+        age_source(index_sources.PAUSED_RETRY + timedelta(hours=1), jobtech.FEED)
         crawl(hour)
         # The first window moves the cursor, but only a whole read resumes the feed.
         assert feed_source()["last_complete_read"] > before and feed_source()["state"] == state
@@ -921,8 +920,8 @@ def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_th
     assert merged["merged_into"] == original["id"]
 
     with store.db(control=True) as conn:
-        assert index_store.unmerge_opening(conn, merged["id"])
-        assert not index_store.unmerge_opening(conn, merged["id"])
+        assert index_openings.unmerge_opening(conn, merged["id"])
+        assert not index_openings.unmerge_opening(conn, merged["id"])
     states = {row["id"]: row["state"] for row in index_rows("SELECT id,state FROM rolewatch_index.openings")}
     assert (states[original["id"]], states[merged["id"]]) == ("closed", "open")
     crawl(24)
@@ -935,7 +934,7 @@ def test_the_dedup_pass_merges_a_repost_into_the_opening_its_board_closed_and_th
 def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_the_rest(boards, monkeypatch, failure):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
     roles = {1: {"title": "Data Engineer", "content": "Build streaming pipelines in Python for clinics."},
              2: {"title": "Product Manager", "content": "Own the scheduling roadmap with clinicians."}}
     boards.rows[BOARD] = [listing(number, **role) for number, role in roles.items()]
@@ -1005,13 +1004,13 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
     assert index_rows("SELECT key,name,quality FROM rolewatch_index.employers") == [
         {"key": "acmehealth", "name": "ACME Health", "quality": employer_names.SPELLED}]
     with store.db(control=True) as conn:
-        posting, = index_store.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
+        posting, = index_work.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
             "SELECT id,current_version FROM rolewatch_index.openings WHERE role_key='nurse'")])
     assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("ACME Health", "acmehealth")
     # A version dedup has not signed yet keeps its own company, not the identity signed for an earlier version.
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.openings SET signed_version=NULL")
-        posting, = index_store.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
+        posting, = index_work.match_postings(conn, [(row["id"], row["current_version"]) for row in conn.execute(
             "SELECT id,current_version FROM rolewatch_index.openings WHERE role_key='nurse'")])
     assert (posting["posting"]["company"], posting["posting"]["employer_key"]) == ("acmehealth", None)
 
@@ -1019,7 +1018,7 @@ def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(bo
 def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_once(boards):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:
-        index_store.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
     copy = {"title": "Data Engineer", "content": "Build streaming pipelines in Python for clinics."}
     boards.rows[BOARD] = [listing(1, **copy)]
     boards.rows[second_board] = []
@@ -1038,12 +1037,12 @@ def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_onc
     # The second board's other copy is no candidate at all, so it takes no place in the comparison budget.
     first, _, second = (row["id"] for row in index_rows("SELECT id FROM rolewatch_index.openings ORDER BY id"))
     with store.db(control=True) as conn:
-        assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == []
+        assert index_openings.dedup_pairs(conn, [second], timedelta(days=30)) == []
         conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=%s", (first,))
-        assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == [(second, first)]
+        assert index_openings.dedup_pairs(conn, [second], timedelta(days=30)) == [(second, first)]
         # A pair already found different, such as a reversed merge, is not compared again.
-        index_store.record_dedup_decisions(conn, second, [(first, "different", {"method": "recheck"})])
-        assert index_store.dedup_pairs(conn, [second], timedelta(days=30)) == []
+        index_openings.record_dedup_decisions(conn, second, [(first, "different", {"method": "recheck"})])
+        assert index_openings.dedup_pairs(conn, [second], timedelta(days=30)) == []
 
 
 @pytest.fixture
@@ -1051,7 +1050,7 @@ def index_conn(conn):
     """Write the index inside the rollback transaction, as the worker's control role does."""
     conn.execute("SET LOCAL ROLE NONE")
     for url in (BOARD, OTHER_BOARD):
-        index_store.register_source(conn, "greenhouse", url, "Acme", "workspace")
+        index_sources.register_source(conn, "greenhouse", url, "Acme", "workspace")
     return conn
 
 
@@ -1077,10 +1076,10 @@ def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn
     before = {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)}
     # Two openings one board lists at once stay two roles, however alike a pass found them.
     same_board = list_posting(index_conn, BOARD, dated_posting(3, 2))
-    assert not index_store.merge_repeat(index_conn, same_board, older, "model", {"method": "model"})
+    assert not index_openings.merge_repeat(index_conn, same_board, older, "model", {"method": "model"})
 
-    assert index_store.merge_repeat(index_conn, newer, older, "model", {"method": "model"})
-    assert not index_store.merge_openings(index_conn, newer, older, "model", {"method": "model"})
+    assert index_openings.merge_repeat(index_conn, newer, older, "model", {"method": "model"})
+    assert not index_openings.merge_openings(index_conn, newer, older, "model", {"method": "model"})
     merged = index_state(index_conn, older)
     assert index_state(index_conn, newer) | {"identity_keys": None, "published_at": None} == {
         "state": "merged", "merged_into": older, "identity_keys": None, "published_at": None, "postings": [],
@@ -1099,23 +1098,23 @@ def test_a_merge_moves_postings_sources_and_keys_and_reverses_exactly(index_conn
     list_posting(index_conn, BOARD, index_posting(1, description="New description"))
     before[older]["postings"].append("custom:1")
     list_posting(index_conn, BOARD, index_posting(1))
-    assert index_store.unmerge_opening(index_conn, newer)
-    posting, = index_store.dedup_postings(index_conn, [older])
+    assert index_openings.unmerge_opening(index_conn, newer)
+    posting, = index_openings.dedup_postings(index_conn, [older])
     assert posting["posting"]["description"] == "Build data pipelines."
     assert {opening_id: index_state(index_conn, opening_id) for opening_id in (older, newer)} == before
     assert list_posting(index_conn, OTHER_BOARD, index_posting(2)) == newer
-    assert not index_store.unmerge_opening(index_conn, newer)
+    assert not index_openings.unmerge_opening(index_conn, newer)
 
 
 def test_a_merge_into_an_opening_merged_since_reverses_only_after_that_one(index_conn):
     first, second, third = (list_posting(index_conn, url, index_posting(number))
                             for number, url in ((1, BOARD), (2, OTHER_BOARD), (3, BOARD)))
-    assert index_store.merge_openings(index_conn, third, second, "model", {})
-    assert index_store.merge_openings(index_conn, second, first, "identity_key", {})
+    assert index_openings.merge_openings(index_conn, third, second, "model", {})
+    assert index_openings.merge_openings(index_conn, second, first, "identity_key", {})
     with pytest.raises(ValueError, match=f"opening {second} first"):
-        index_store.unmerge_opening(index_conn, third)
-    assert index_store.unmerge_opening(index_conn, second)
-    assert index_store.unmerge_opening(index_conn, third)
+        index_openings.unmerge_opening(index_conn, third)
+    assert index_openings.unmerge_opening(index_conn, second)
+    assert index_openings.unmerge_opening(index_conn, third)
     assert [index_state(index_conn, opening)["postings"] for opening in (first, second, third)] == [
         ["custom:1"], ["custom:2"], ["custom:3"]]
 
@@ -1124,14 +1123,14 @@ def test_reversing_one_of_several_merges_restores_what_that_merge_moved(index_co
     first, second, third = (list_posting(index_conn, BOARD, dated_posting(number, day))
                             for number, day in ((1, 10), (2, 1), (3, 5)))
     for opening in (second, third):
-        assert index_store.merge_openings(index_conn, opening, first, "model", {})
-    assert index_store.unmerge_opening(index_conn, second)
+        assert index_openings.merge_openings(index_conn, opening, first, "model", {})
+    assert index_openings.unmerge_opening(index_conn, second)
     # The survivor dates from its earliest remaining posting, not from before either merge.
     assert index_state(index_conn, first)["published_at"].day == 5
     # A posting whose new link reaches an older opening merges its own opening there, and the reversal returns it.
     bridged = list_posting(index_conn, OTHER_BOARD, index_posting(4))
     assert list_posting(index_conn, OTHER_BOARD, index_posting(4, application_url=index_posting(1)["url"])) == first
-    assert index_store.unmerge_opening(index_conn, bridged)
+    assert index_openings.unmerge_opening(index_conn, bridged)
     assert index_state(index_conn, bridged) | {"identity_keys": None, "published_at": None} == {
         "state": "open", "merged_into": None, "identity_keys": None, "published_at": None,
         "postings": ["custom:4", "custom:4"], "sources": [OTHER_BOARD]}
@@ -1148,7 +1147,7 @@ def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
     index_store.record_source_read(run, {"id": sources[BOARD], "kind": "greenhouse"}, [index_posting(1)], complete=True)
     index_store.record_source_read(run, {"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(2)], complete=True)
     with store.db(control=True) as conn:
-        index_store.finish_crawl(conn, run, "complete")
+        index_sources.finish_crawl(conn, run, "complete")
     # The first posting reaches the second opening, then the next one bridges both openings.
     bridge = index_posting(6, url=index_posting(1)["url"], application_url=index_posting(2)["url"])
     index_store.record_source_read(claim(SLOT + timedelta(hours=12)), {"id": sources[BOARD], "kind": "greenhouse"},
@@ -1156,7 +1155,7 @@ def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
     assert index_rows(f"{LINKS} ORDER BY o.id") == [{"state": "open", "sources": sorted(sources.values())}, {"state": "merged", "sources": []}]
     merged, = index_rows("SELECT id FROM rolewatch_index.openings WHERE state='merged'")
     with store.db(control=True) as conn:
-        assert index_store.unmerge_opening(conn, merged["id"])
+        assert index_openings.unmerge_opening(conn, merged["id"])
     # Each board's postings return to their own opening.
     assert index_rows(f"{LINKS} ORDER BY o.id") == [{"state": "open", "sources": [sources[BOARD]]},
                                                     {"state": "open", "sources": sorted(sources.values())}]
@@ -1171,15 +1170,15 @@ def test_a_posting_confirmed_gone_closes_even_when_the_read_is_held_or_partial(b
     opening = {row["posting_key"]: row["opening_id"] for row in index_rows(
         "SELECT posting_key,opening_id FROM rolewatch_index.posting_presence")}
     with store.db(control=True) as conn:
-        assert index_store.merge_openings(conn, opening["custom:4"], opening["custom:3"], "model", {})
-        index_store.finish_crawl(conn, run, "complete")
+        assert index_openings.merge_openings(conn, opening["custom:4"], opening["custom:3"], "model", {})
+        index_sources.finish_crawl(conn, run, "complete")
     # A read listing nothing is held, but the two postings whose pages are gone still close. The merged opening
     # stays open, since the other board still lists it.
     run = claim(SLOT + timedelta(hours=12))
     step = index_store.record_source_read(run, board, [], complete=True, gone=["custom:2", "custom:3"])
     assert (step["held_for_review"], step["closed"]) == (True, 1)
     with store.db(control=True) as conn:
-        index_store.finish_crawl(conn, run, "complete")
+        index_sources.finish_crawl(conn, run, "complete")
 
     def states():
         return [row["state"] for row in index_rows("SELECT state FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id",
@@ -1198,13 +1197,13 @@ def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
     index_store.record_source_read(run, {"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(3)], complete=True)
     with store.db(control=True) as conn:
         ids = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings ORDER BY id")]
-        assert index_store.merge_openings(conn, ids[1], ids[0], "model", {})
-        index_store.finish_crawl(conn, run, "complete")
+        assert index_openings.merge_openings(conn, ids[1], ids[0], "model", {})
+        index_sources.finish_crawl(conn, run, "complete")
     run = claim(SLOT + timedelta(hours=12))
     index_store.record_source_read(run, {"id": source, "kind": "greenhouse"}, [index_posting(1)], complete=True)
     with store.db(control=True) as conn:
         assert list(index_store.known_postings(conn, {"id": source, "kind": "greenhouse"})) == ["custom:1"]
-        assert index_store.unmerge_opening(conn, ids[1])
+        assert index_openings.unmerge_opening(conn, ids[1])
         assert [index_state(conn, opening)["state"] for opening in ids] == ["open", "closed", "open"]
         assert list(index_store.known_postings(conn, {"id": sources[OTHER_BOARD], "kind": "greenhouse"})) == ["custom:3"]
 
@@ -1218,7 +1217,7 @@ def test_an_unchanged_copy_seen_again_shows_and_an_older_read_never_overwrites_a
         run = claim(SLOT + timedelta(hours=next(crawls)))
         step = index_store.record_source_read(run, source, postings, complete=True, **options)
         with store.db(control=True) as conn:
-            index_store.finish_crawl(conn, run, "complete")
+            index_sources.finish_crawl(conn, run, "complete")
         return step
     read(board, [index_posting(1, title="Board title")])
     # The other board lists the same job, so its copy shows until the first board sees its own again.
@@ -1242,12 +1241,12 @@ def test_an_identity_bridge_merges_and_once_reversed_stays_split_after_one_side_
     assert list_posting(index_conn, BOARD, bridge) == older
     assert index_conn.execute("SELECT method,into_id FROM rolewatch_index.opening_merges WHERE opening_id=%s",
                               (newer,)).fetchall() == [{"method": "identity_key", "into_id": older}]
-    assert index_store.unmerge_opening(index_conn, newer)
+    assert index_openings.unmerge_opening(index_conn, newer)
     # The reversed merge holds when the bridge and either side are listed again.
     for posting, url, expected in [(index_posting(2), OTHER_BOARD, newer), (bridge, BOARD, older)]:
         assert list_posting(index_conn, url, posting) == expected
     assert index_state(index_conn, newer)["state"] == "open"
-    assert index_store.merge_openings(index_conn, newer, survivor, "identity_key", {})
+    assert index_openings.merge_openings(index_conn, newer, survivor, "identity_key", {})
 
     assert list_posting(index_conn, OTHER_BOARD, index_posting(2)) == survivor
     assert index_state(index_conn, survivor)["state"] == "open"
@@ -1255,7 +1254,7 @@ def test_an_identity_bridge_merges_and_once_reversed_stays_split_after_one_side_
 
 def test_workday_postings_join_only_by_requisition(index_conn):
     for url in WVU_SITES:
-        index_store.register_source(index_conn, "workday", url, "WVU Medicine", "workspace")
+        index_sources.register_source(index_conn, "workday", url, "WVU Medicine", "workspace")
     # The URL IDs of two requisitions used to be cut to the same alias, "jr26".
     nurse = list_posting(index_conn, WVU_SITES[0], workday_posting("JR26-51933", "Nurse"))
     therapist = list_posting(index_conn, WVU_SITES[0], workday_posting("JR26-33311", "Therapist"))
@@ -1265,7 +1264,7 @@ def test_workday_postings_join_only_by_requisition(index_conn):
     revised = workday_posting("R-2729682", "Engineer", url_requisition="R-2729682-1")
     engineer = list_posting(index_conn, WVU_SITES[0], revised)
     assert list_posting(index_conn, WVU_SITES[1], {**revised, "url": revised["url"].replace("WVUH", "Careers")}) == engineer
-    assert set(store.identity_keys({"url": revised["url"]})) <= set(index_state(index_conn, engineer)["identity_keys"])
+    assert set(job_store.identity_keys({"url": revised["url"]})) <= set(index_state(index_conn, engineer)["identity_keys"])
 
 
 @pytest.mark.parametrize("newer_operation", ["match", "resume"])
@@ -1282,7 +1281,7 @@ def test_guest_resume_prefills_skills_and_rejects_a_superseded_upload(disposable
                                headers={"content-type": "text/plain"})
         assert response.status_code == 200
         preview_id = response.json()["preview_id"]
-        parse = api._resume_text
+        parse = api_profile._resume_text
 
         async def parse_after_newer_operation(request):
             if newer_operation == "resume":
@@ -1292,7 +1291,7 @@ def test_guest_resume_prefills_skills_and_rejects_a_superseded_upload(disposable
                     guest_preview._reserve_preview(conn, UUID(preview_id))
             return await parse(request)
 
-        monkeypatch.setattr(api, "_resume_text", parse_after_newer_operation)
+        monkeypatch.setattr(api_profile, "_resume_text", parse_after_newer_operation)
         stale = client.post("/internal/guest-preview/resume", content="Late résumé",
                             headers={"content-type": "text/plain", "x-preview-id": preview_id})
         assert stale.status_code == 422
@@ -1361,7 +1360,7 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
                         SET criteria = jsonb_set(criteria, '{skills}', '["Build data pipelines"]') WHERE id=%s""",
                      (preview_id,))
     monkeypatch.setattr(screening_runs, "model_configured", lambda: True)
-    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
+    workspace, _ = workspace_store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace):
         revision = UUID(response.json()["revision"])
         assert guest_preview.claim(preview_id, uuid4()) == "stale"
@@ -1372,7 +1371,7 @@ def test_guest_preview_screens_the_best_openings_flags_unknowns_and_carries_answ
         assert guest_preview.claim(preview_id, revision) == "claimed"
         assert guest_preview.claim(preview_id, revision) == "stale"
         with store.db() as conn:
-            saved = store.profile_data(conn)
+            saved = workspace_store.profile_data(conn)
             assert conn.execute("SELECT count(*) AS total FROM runs WHERE kind='search'").fetchone()["total"] == 1
     assert (saved["criteria"]["titles"], saved["criteria"]["residence"]) == (["Data Engineer"], "BR")
 
@@ -1592,7 +1591,7 @@ def test_guest_retry_waits_for_the_running_match(disposable_database, monkeypatc
 
     with store.connection_pool(max_size=guest_preview.POOL_SIZE) as pool, ThreadPoolExecutor(max_workers=1) as requests:
         monkeypatch.setattr(api.app.state, "guest_pool", pool, raising=False)
-        workspace, _ = store.provision_workspace("user_retry", "retry@example.test")
+        workspace, _ = workspace_store.provision_workspace("user_retry", "retry@example.test")
         original = requests.submit(post)
         try:
             assert matching.wait(timeout=10)

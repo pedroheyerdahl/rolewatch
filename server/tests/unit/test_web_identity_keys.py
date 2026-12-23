@@ -1,6 +1,6 @@
 import pytest
 
-from rolewatch.store import identity_keys
+from rolewatch.job_store import identity_keys
 
 
 def test_uuid_identity_requires_same_employer_and_title():

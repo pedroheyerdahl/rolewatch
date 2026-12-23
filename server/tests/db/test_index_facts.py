@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from rolewatch import description_facts, index_match, index_store, index_version, read_reuse, stops, store
+from rolewatch import description_facts, index_match, index_store, index_version, index_work, read_reuse, stops, store
 from rolewatch import index_facts
 from rolewatch.index_facts import _check_apart as check_apart
 from rolewatch.ai_steps import digests, reading_digests
@@ -59,7 +59,7 @@ def test_code_checks_every_unread_location_without_a_budget_or_a_model(boards, m
 
     # The next check loads nothing: every version was checked and none changed.
     with monkeypatch.context() as checked:
-        checked.setattr(index_store, "postings_for_facts", lambda *_, **__: pytest.fail("Checked a version again"))
+        checked.setattr(index_work, "postings_for_facts", lambda *_, **__: pytest.fail("Checked a version again"))
         assert not index_facts.poll_index_facts(select=True)
 
     # A board reader change saves only the facts that differ, under a new read key, so code checks that version again.
@@ -151,7 +151,7 @@ def test_a_check_cut_short_resumes_where_it_stopped(boards, monkeypatch, cut):
     queued = index_rows(entries)
     with monkeypatch.context() as stopping:
         if cut == "worker_stopping":
-            stopping.setattr(index_store, "unchecked_versions", Mock(side_effect=[[], CancelledError]))
+            stopping.setattr(index_work, "unchecked_versions", Mock(side_effect=[[], CancelledError]))
         else:
             stopping.setattr(index_facts, "CHECK_PAGES", 1)
         assert index_facts.poll_index_facts(select=True)  # The next poll selects again.
@@ -185,17 +185,17 @@ def test_the_check_and_the_board_refresh_run_in_processes_of_their_own(boards, m
 
 @pytest.mark.parametrize("superseded", [1, 2])
 def test_selection_retries_superseded_key_publication(boards, monkeypatch, superseded):
-    publish = index_store.save_location_keys
+    publish = index_work.save_location_keys
     scans = []
 
     def publish_after_another_scan(conn, keys):
         if len(scans) < superseded:
             with store.db(control=True) as registry:
-                index_store.start_location_keys_scan(registry)
+                index_work.start_location_keys_scan(registry)
         scans.append(publish(conn, keys))
         return scans[-1]
 
-    monkeypatch.setattr(index_store, "save_location_keys", publish_after_another_scan)
+    monkeypatch.setattr(index_work, "save_location_keys", publish_after_another_scan)
     index_facts.catch_up_location_keys()
     assert scans == [False] * superseded + [True]
 
@@ -214,9 +214,9 @@ def test_detail_demand_retries_unsaved_keys_without_replacing_the_saved_read(boa
         store.save_posting_facts(detail, description_facts.read_key(target), PostingFacts(), conn=conn)
         version = conn.execute("SELECT current_version FROM rolewatch_index.openings WHERE id=%s",
                                (opening,)).fetchone()["current_version"]
-        index_store.demand_detail_reads(conn, [(opening, version)])
+        index_work.demand_detail_reads(conn, [(opening, version)])
 
-    save_keys = index_store.save_location_keys
+    save_keys = index_work.save_location_keys
 
     def fail_targeted_publish(conn, keys):
         if keys.rows[0][0] == opening:
@@ -224,7 +224,7 @@ def test_detail_demand_retries_unsaved_keys_without_replacing_the_saved_read(boa
         return save_keys(conn, keys)
 
     with monkeypatch.context() as fail_publication:
-        fail_publication.setattr(index_store, "save_location_keys", fail_targeted_publish)
+        fail_publication.setattr(index_work, "save_location_keys", fail_targeted_publish)
         assert not index_facts.poll_index_facts(select=True)
     before = index_rows("SELECT saved_xid FROM rolewatch_index.saved_facts WHERE step_digest=%s ORDER BY read_digest",
                         location)
@@ -302,7 +302,7 @@ def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, model_ke
                                    (opening,)).fetchone()["current_version"]
             refs.append((opening, version))
             keys.append(description_facts.read_key(posting))
-        index_store.demand_detail_reads(conn, refs)
+        index_work.demand_detail_reads(conn, refs)
 
     attempts = []
 

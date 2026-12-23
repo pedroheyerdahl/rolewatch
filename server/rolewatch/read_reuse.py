@@ -8,7 +8,7 @@ and every other posting keeps its earlier read. A legacy read without a reply ca
 import re
 from typing import Any, NamedTuple
 
-from . import ai_steps, description_facts, index_store, index_version, store
+from . import ai_steps, description_facts, index_version, index_work, store
 from .graph import FactStore
 from .posting_facts import PostingFacts
 
@@ -158,6 +158,6 @@ def carry_versions(conn, step, refs: dict[str, tuple]) -> dict[str, PostingFacts
                   for row in conn.execute(f"SELECT DISTINCT read_digest {EARLIER}", earlier(step, refs))}
     if not candidates:
         return {}
-    postings = index_store.postings_for_facts(conn, candidates.values(), active=True, board=step == description_facts.LOCATION_STEP)
+    postings = index_work.postings_for_facts(conn, candidates.values(), active=True, board=step == description_facts.LOCATION_STEP)
     return carry(conn, step, {key: postings[ref] for key, ref in candidates.items()
                               if ref in postings and description_facts.read_key(postings[ref], step) == key})

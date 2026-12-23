@@ -6,7 +6,8 @@ from uuid import uuid4
 
 import pytest
 
-from rolewatch import index_crawl, index_facts, index_match, index_store, index_text, index_version, source_http, store
+from rolewatch import (index_crawl, index_facts, index_match, index_openings, index_sources, index_store, index_text,
+                       index_version, source_http, store)
 
 BOARD = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
 OTHER_BOARD = "https://boards-api.greenhouse.io/v1/boards/globex/jobs"
@@ -39,7 +40,7 @@ def boards(disposable_database, monkeypatch):
     monkeypatch.setattr(index_facts, "_check_apart", index_facts.check_open_postings)
     with store.db(control=True) as conn:
         for name, url in (("Acme", BOARD), ("Globex", OTHER_BOARD)):
-            index_store.register_source(conn, "greenhouse", url, name, "workspace")
+            index_sources.register_source(conn, "greenhouse", url, name, "workspace")
             state.rows[url] = []
     return state
 
@@ -47,8 +48,8 @@ def boards(disposable_database, monkeypatch):
 def crawl(hours=0, scope="boards"):
     """Run the scope's crawl for the slot that many hours after SLOT, as if it were that slot now, so a rolling run
     reads until the next slot's."""
-    now, due_slot = SLOT + timedelta(hours=hours), index_store.due_slot
-    with patch.object(index_store, "due_slot", lambda _: due_slot(now)):
+    now, due_slot = SLOT + timedelta(hours=hours), index_sources.due_slot
+    with patch.object(index_sources, "due_slot", lambda _: due_slot(now)):
         index_crawl.crawl_tick(uuid4(), scope, now=now)
 
 
@@ -81,14 +82,14 @@ def list_posting(conn, url, posting, seen_at=None):
     opening_id, _, _ = index_store.upsert_posting(conn, source["id"], posting,
         version=index_version.posting_version(source["kind"], posting),
         facts=index_version.read_board_facts(source["kind"], posting), seen_at=seen_at)
-    index_store._refresh_openings(conn, [opening_id])
+    index_openings.refresh_openings(conn, [opening_id])
     return opening_id
 
 
 def claim(slot):
     with store.db(control=True) as conn:
-        index_store.queue_crawl(conn, slot, "boards")
-        return index_store.claim_crawl(conn, uuid4(), "boards")
+        index_sources.queue_crawl(conn, slot, "boards")
+        return index_sources.claim_crawl(conn, uuid4(), "boards")
 
 
 WVU_SITES = [f"https://wvu.wd1.myworkdayjobs.com/wday/cxs/wvu/{site}/jobs" for site in ("WVUH", "Careers")]

@@ -1,0 +1,405 @@
+"""Schema baseline, numbered upgrades, and the checks that a database is current."""
+from pathlib import Path
+from time import monotonic, sleep
+
+from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID
+from .employer_names import employer_key
+from .job_store import UNTOUCHED, keep_one_job
+from .store import SCHEMA_LOCK, WORKER_SLOT_LOCK, WORKER_SLOT_POLL_SECONDS, db
+from .workspace_store import initialize_workspace
+
+# The squash replaced migrations 8 to 78 with one baseline. A database from before it upgrades with the last release
+# that still had them (commit 5d5975b) first.
+BASELINE = 78
+
+
+def _install_baseline(conn, version: int):
+    if version:
+        raise RuntimeError(f"Rolewatch database schema {version} is older than the baseline ({BASELINE}). Upgrade it with "
+                           "commit 5d5975b's python -m rolewatch.pilot migrate first.")
+    conn.execute("SET LOCAL check_function_bodies = off")
+    conn.execute((Path(__file__).with_name("baseline.sql")).read_text())
+
+
+# Append upgrades as (number, function(conn, version)); each number is the last one + 1 when its PR merges.
+def _discovery_cycles(conn, _version):
+    conn.execute("""ALTER TABLE rolewatch_index.discovery_searches
+                    ADD COLUMN IF NOT EXISTS demand jsonb,
+                    ADD COLUMN IF NOT EXISTS result_urls text[],
+                    ADD COLUMN IF NOT EXISTS agent_run_id text,
+                    ADD COLUMN IF NOT EXISTS parent_search_id bigint REFERENCES rolewatch_index.discovery_searches(id),
+                    ADD COLUMN IF NOT EXISTS verified_employers integer;
+                    CREATE UNIQUE INDEX IF NOT EXISTS discovery_one_followup ON rolewatch_index.discovery_searches(parent_search_id)
+                    WHERE parent_search_id IS NOT NULL;
+                    CREATE TABLE IF NOT EXISTS rolewatch_index.discovery_exact_postings (
+                        source_id bigint NOT NULL REFERENCES rolewatch_index.sources(id),
+                        posting_key text NOT NULL,
+                        search_id bigint NOT NULL REFERENCES rolewatch_index.discovery_searches(id),
+                        checked_at timestamptz,
+                        attempted_at timestamptz,
+                        PRIMARY KEY (source_id, posting_key)
+                    );
+                    CREATE INDEX IF NOT EXISTS discovery_exact_search ON rolewatch_index.discovery_exact_postings(search_id)""")
+
+
+def _indexed_queue(conn, _version):
+    conn.execute("""ALTER TABLE assessments ADD COLUMN recheck boolean DEFAULT false NOT NULL,
+                                             ADD COLUMN queued_at timestamptz DEFAULT now() NOT NULL;
+                     UPDATE assessments a SET queued_at=r.created_at,
+                         priority_requested=a.priority_requested OR (r.kind='search' AND r.scheduled_for IS NULL),
+                         recheck=EXISTS (SELECT FROM assessments prior
+                             WHERE (prior.workspace_id,prior.job_id)=(a.workspace_id,a.job_id)
+                               AND prior.version<>a.version AND prior.result IS NOT NULL)
+                     FROM runs r WHERE a.state='queued' AND (r.workspace_id,r.id)=(a.workspace_id,a.run_id);
+                     CREATE INDEX assessments_queue ON assessments
+                         (workspace_id,priority_requested,recheck,queued_at,version) WHERE state='queued';
+                     CREATE INDEX assessments_running ON assessments (workspace_id) WHERE state='running';
+                     DROP INDEX assessments_ready_by_workspace,assessments_retirable_input""")
+
+
+def _drop_unused(conn, _version):
+    conn.execute("""ALTER TABLE public.runs DROP COLUMN IF EXISTS lease_expires_at;
+                    ALTER TABLE public.assessments DROP COLUMN IF EXISTS lease_expires_at;
+                    ALTER TABLE rolewatch_index.crawl_runs DROP COLUMN IF EXISTS lease_expires_at;
+                    ALTER TABLE rolewatch_index.discovery_employers DROP COLUMN IF EXISTS evidence;
+                    DROP TABLE IF EXISTS public.run_postings, rolewatch_index.extractors;
+                    UPDATE public.runs SET kind='search' WHERE kind IN ('live','links');
+                    DROP INDEX IF EXISTS public.runs_recent, public.runs_search_recent;
+                    CREATE INDEX runs_recent ON public.runs (workspace_id, created_at DESC, id DESC);
+                    DROP INDEX IF EXISTS public.assessments_workday_hold;
+                    CREATE INDEX assessments_workday_hold ON public.assessments (workspace_id)
+                    WHERE state='complete' AND result ? 'detail_pending'""")
+
+
+def _title_similarity(conn, _version):
+    conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+
+
+def _drop_review_state(conn, _version):
+    # Nothing asks a person to accept a result since December 5. The jobs that waited on one keep their result, and a job
+    # someone declined keeps its own status.
+    conn.execute("""UPDATE public.assessments SET result=result-'review_question',
+                        state=CASE state WHEN 'review' THEN 'complete' ELSE state END
+                    WHERE state='review' OR result ? 'review_question';
+                    UPDATE public.assessments SET state='cancelled',result=NULL,review=NULL WHERE review IS NOT NULL""")
+
+
+# Jobs saved before the shared index carry their board payload instead of an index version. The ones the index knows get
+# the version they were read from, the ones a person decided on stay as they are, and the rest are deleted.
+_OLD_JOB = "NOT j.posting ? 'index_board_version'"
+
+
+# The index openings a job linked to until migration 89, followed through merges to the opening that carries them.
+_LINKED = "EXISTS (SELECT FROM index_job_openings x WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id))"
+_LINKED_OPENINGS = """WITH RECURSIVE lineage(id,state,merged_into) AS (
+            SELECT o.id,o.state,o.merged_into FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+            WHERE (x.workspace_id,x.job_id)=(j.workspace_id,j.id)
+            UNION ALL
+            SELECT o.id,o.state,o.merged_into FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
+        )"""
+
+
+def _retire_old_jobs(conn, _version):
+    # The jobs' own reference looks each deleted job up among the copies that name it. Built before any job changes: an
+    # index built after them stays unused until the transaction ends.
+    conn.execute("""CREATE INDEX jobs_duplicate_of ON jobs(workspace_id,duplicate_of) WHERE duplicate_of IS NOT NULL;
+                    ALTER TABLE covered_companies ADD COLUMN source_id bigint REFERENCES rolewatch_index.sources(id)""")
+    for board in conn.execute("""SELECT w.workspace_id,w.name,i.id FROM sources w JOIN rolewatch_index.sources i
+                                 ON i.kind=w.kind AND lower(i.url)=lower(w.url) AND i.state<>'retired'
+                                 WHERE w.watched""").fetchall():
+        conn.execute("""INSERT INTO covered_companies(workspace_id,key,name,source_id) VALUES (%s,%s,%s,%s)
+                        ON CONFLICT (workspace_id,key) DO UPDATE SET source_id=excluded.source_id""",
+                     (board["workspace_id"], employer_key(board["name"]), board["name"], board["id"]))
+    conn.execute(f"""
+        CREATE TEMP TABLE converted_jobs ON COMMIT DROP AS
+        SELECT j.workspace_id,j.id,COALESCE(
+            (SELECT p.version FROM rolewatch_index.posting_presence p WHERE p.posting_key=j.posting->>'key'
+             ORDER BY p.present DESC,p.source_id LIMIT 1),
+            ({_LINKED_OPENINGS} SELECT o.current_version FROM lineage l JOIN rolewatch_index.openings o USING (id)
+             WHERE l.state<>'merged' ORDER BY l.state='open' DESC,l.id LIMIT 1)) AS version
+        FROM jobs j WHERE {_OLD_JOB} AND j.status='Not applied yet' AND {_LINKED};
+        UPDATE jobs j SET posting=(j.posting - 'raw') || jsonb_build_object('index_board_version',c.version)
+            || CASE WHEN jsonb_typeof(j.posting#>'{{raw,publisher}}')='object'
+                    THEN jsonb_build_object('raw',jsonb_build_object('publisher',j.posting#>'{{raw,publisher}}')) ELSE '{{}}' END
+        FROM converted_jobs c WHERE (j.workspace_id,j.id)=(c.workspace_id,c.id) AND c.version IS NOT NULL;
+        UPDATE assessments a SET input=jsonb_set(a.input,'{{posting}}',
+            ((a.input->'posting') - 'board_facts') || jsonb_build_object('index_board_version',c.version))
+        FROM converted_jobs c WHERE (a.workspace_id,a.job_id)=(c.workspace_id,c.id) AND c.version IS NOT NULL
+          AND a.input ? 'posting' AND NOT a.input->'posting' ? 'index_board_version'""")
+    conn.execute(f"""
+        CREATE TEMP TABLE deleted_jobs ON COMMIT DROP AS
+        SELECT j.workspace_id,j.id FROM jobs j WHERE {_OLD_JOB} AND {UNTOUCHED} AND NOT {_LINKED};
+        UPDATE jobs j SET duplicate_of=NULL FROM deleted_jobs d WHERE (j.workspace_id,j.duplicate_of)=(d.workspace_id,d.id);
+        DROP TABLE job_sources,sources;
+        DELETE FROM assessments a USING deleted_jobs d WHERE (a.workspace_id,a.job_id)=(d.workspace_id,d.id);
+        DELETE FROM jobs j USING deleted_jobs d WHERE (j.workspace_id,j.id)=(d.workspace_id,d.id);
+        DROP INDEX jobs_duplicate_of;
+        ALTER TABLE rolewatch_index.sources DROP COLUMN last_watched_read""")
+
+
+def _opening_work(conn, _version):
+    # A plain insert per change: a job deletes only the entries it read, so a change made meanwhile is never lost.
+    conn.execute("""CREATE TABLE rolewatch_index.opening_work (
+                        job text NOT NULL,
+                        id bigint GENERATED ALWAYS AS IDENTITY,
+                        opening_id bigint NOT NULL,
+                        PRIMARY KEY (job, id)
+                    );
+                    CREATE TABLE rolewatch_index.opening_work_revisions (
+                        job text PRIMARY KEY,
+                        revision text NOT NULL,
+                        reads_before xid8 DEFAULT '0'::xid8 NOT NULL
+                    );
+                    CREATE FUNCTION rolewatch_index.queue_opening_work() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF TG_TABLE_NAME = 'openings' THEN
+                                INSERT INTO rolewatch_index.opening_work (job,opening_id)
+                                VALUES ('embeddings',NEW.id),('locations',NEW.id),('location_keys',NEW.id);
+                            ELSE
+                                INSERT INTO rolewatch_index.opening_work (job,opening_id)
+                                VALUES ('locations',NEW.opening_id),('location_keys',NEW.opening_id);
+                            END IF;
+                            RETURN NULL;
+                        END $$;
+                    CREATE TRIGGER openings_added_work AFTER INSERT ON rolewatch_index.openings
+                        FOR EACH ROW EXECUTE FUNCTION rolewatch_index.queue_opening_work();
+                    CREATE TRIGGER openings_changed_work AFTER UPDATE ON rolewatch_index.openings
+                        FOR EACH ROW WHEN ((OLD.state,OLD.current_version) IS DISTINCT FROM (NEW.state,NEW.current_version))
+                        EXECUTE FUNCTION rolewatch_index.queue_opening_work();
+                    CREATE TRIGGER board_facts_added_work AFTER INSERT ON rolewatch_index.version_board_facts
+                        FOR EACH ROW EXECUTE FUNCTION rolewatch_index.queue_opening_work();
+                    CREATE TRIGGER board_facts_changed_work AFTER UPDATE ON rolewatch_index.version_board_facts
+                        FOR EACH ROW WHEN ((OLD.opening_id,OLD.revision,OLD.location_digest)
+                                           IS DISTINCT FROM (NEW.opening_id,NEW.revision,NEW.location_digest))
+                        EXECUTE FUNCTION rolewatch_index.queue_opening_work()""")
+
+
+def _drop_invitations(conn, _version):
+    conn.execute("""ALTER TABLE public.assessments DROP CONSTRAINT assessments_input_required, DROP COLUMN review,
+                        ADD CONSTRAINT assessments_input_required CHECK (input IS NOT NULL OR state IN ('cancelled','superseded'));
+                    DROP TABLE rolewatch_control.invitations, rolewatch_control.invite_requests;
+                    ALTER TABLE rolewatch_control.workspaces DROP COLUMN invite_source""")
+
+
+def _location_key_lists(conn, _version):
+    # The keys change place, not value, so matching keeps its location filter from the first query after the deploy.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    conn.execute("""CREATE TABLE rolewatch_index.location_key_lists (
+                        id uuid PRIMARY KEY,
+                        revision text NOT NULL,
+                        keys text[],
+                        confirmed text[] NOT NULL
+                    );
+                    ALTER TABLE rolewatch_index.location_keys RENAME TO location_keys_old;
+                    ALTER INDEX rolewatch_index.location_keys_pkey RENAME TO location_keys_old_pkey;
+                    CREATE TABLE rolewatch_index.location_keys (
+                        opening_id bigint NOT NULL,
+                        snapshot_xmin xid8 NOT NULL,
+                        list_id uuid NOT NULL,
+                        version text NOT NULL,
+                        reads_saved timestamptz[] NOT NULL
+                    );
+                    INSERT INTO rolewatch_index.location_keys (opening_id,snapshot_xmin,list_id,version,reads_saved)
+                    SELECT k.opening_id,k.snapshot_xmin,md5(ROW(k.revision,k.keys,k.confirmed)::text)::uuid,k.version,k.reads_saved
+                    FROM rolewatch_index.location_keys_old k
+                    JOIN rolewatch_index.openings o ON (o.id,o.current_version)=(k.opening_id,k.version);
+                    INSERT INTO rolewatch_index.location_key_lists (id,revision,keys,confirmed)
+                    SELECT DISTINCT md5(ROW(revision,keys,confirmed)::text)::uuid,revision,keys,confirmed
+                    FROM rolewatch_index.location_keys_old;
+                    DROP TABLE rolewatch_index.location_keys_old;
+                    ALTER TABLE rolewatch_index.location_keys ADD PRIMARY KEY (opening_id);
+                    CREATE INDEX location_keys_list ON rolewatch_index.location_keys (list_id);
+                    GRANT SELECT ON rolewatch_index.location_keys,rolewatch_index.location_key_lists TO rolewatch_workspace;
+                    ANALYZE rolewatch_index.location_keys,rolewatch_index.location_key_lists""")
+
+
+def _open_postings(conn, _version):
+    # Matching reads every open opening's current text, and retention drops the embeddings none of them shows. A deferred
+    # trigger keeps this copy, since a save adds an opening before the version it shows. It runs at commit, by when the
+    # transaction may have taken the workspace role again, so it writes as the owner.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    conn.execute("""CREATE TABLE rolewatch_index.open_postings (
+                        opening_id bigint PRIMARY KEY,
+                        version text NOT NULL,
+                        embedding_key text NOT NULL
+                    );
+                    CREATE FUNCTION rolewatch_index.show_open_posting() RETURNS trigger LANGUAGE plpgsql
+                        SECURITY DEFINER SET search_path = pg_catalog AS $$
+                        BEGIN
+                            DELETE FROM rolewatch_index.open_postings p WHERE p.opening_id=COALESCE(NEW.id,OLD.id)
+                                AND NOT EXISTS (SELECT FROM rolewatch_index.openings o WHERE o.id=p.opening_id AND o.state='open');
+                            INSERT INTO rolewatch_index.open_postings (opening_id,version,embedding_key)
+                            SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
+                            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                            WHERE o.id=NEW.id AND o.state='open'
+                            ON CONFLICT (opening_id) DO UPDATE SET version=EXCLUDED.version,embedding_key=EXCLUDED.embedding_key;
+                            RETURN NULL;
+                        END $$;
+                    CREATE CONSTRAINT TRIGGER openings_added_posting AFTER INSERT OR DELETE ON rolewatch_index.openings
+                        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rolewatch_index.show_open_posting();
+                    CREATE CONSTRAINT TRIGGER openings_changed_posting AFTER UPDATE ON rolewatch_index.openings
+                        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                        WHEN ((OLD.state,OLD.current_version) IS DISTINCT FROM (NEW.state,NEW.current_version))
+                        EXECUTE FUNCTION rolewatch_index.show_open_posting();
+                    INSERT INTO rolewatch_index.open_postings (opening_id,version,embedding_key)
+                    SELECT v.opening_id,v.version,v.embedding_key FROM rolewatch_index.openings o
+                    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                    WHERE o.state='open';
+                    CREATE INDEX open_postings_embedding_key ON rolewatch_index.open_postings (embedding_key);
+                    GRANT SELECT ON rolewatch_index.open_postings TO rolewatch_workspace;
+                    ANALYZE rolewatch_index.open_postings""")
+
+
+def _one_job_per_opening(conn, _version):
+    # Each job names the one opening it is: of those it links to, one still open, then the one that holds its own
+    # posting. A decided job saved without a link gets the opening that
+    # holds its posting, else the only one that shares its keys.
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    conn.execute("""
+        CREATE TEMP TABLE job_links ON COMMIT DROP AS
+        WITH RECURSIVE lineage(workspace_id,job_id,ranked,id,state,merged_into) AS (
+            SELECT x.workspace_id,x.job_id,x.ranked,o.id,o.state,o.merged_into
+            FROM index_job_openings x JOIN rolewatch_index.openings o ON o.id=x.opening_id
+            UNION ALL
+            SELECT l.workspace_id,l.job_id,l.ranked,o.id,o.state,o.merged_into
+            FROM lineage l JOIN rolewatch_index.openings o ON o.id=l.merged_into
+        ), linked AS (
+            SELECT DISTINCT ON (l.workspace_id,l.job_id) l.workspace_id,l.job_id,l.id AS opening_id,
+                   bool_or(l.ranked) OVER (PARTITION BY l.workspace_id,l.job_id) AS ranked
+            FROM lineage l JOIN jobs j ON (j.workspace_id,j.id)=(l.workspace_id,l.job_id)
+            WHERE l.merged_into IS NULL
+            ORDER BY l.workspace_id,l.job_id,l.state='open' DESC,EXISTS (
+                SELECT FROM rolewatch_index.posting_presence p
+                WHERE p.posting_key=j.posting->>'key' AND p.opening_id=l.id) DESC,l.id
+        )
+        SELECT * FROM linked
+        UNION ALL
+        SELECT j.workspace_id,j.id,COALESCE(
+                   (SELECT min(p.opening_id) FROM rolewatch_index.posting_presence p
+                    WHERE p.posting_key=j.posting->>'key' HAVING count(DISTINCT p.opening_id)=1),
+                   (SELECT min(o.id) FROM rolewatch_index.openings o
+                    WHERE o.identity_keys && j.identity_keys AND o.merged_into IS NULL HAVING count(*)=1)),false
+        FROM jobs j WHERE NOT EXISTS (SELECT FROM linked l WHERE (l.workspace_id,l.job_id)=(j.workspace_id,j.id));
+        ANALYZE job_links;
+        DROP TABLE index_job_openings;
+        DROP INDEX jobs_status,jobs_with_review_fingerprint;
+        ALTER TABLE jobs ADD COLUMN opening_id bigint, ADD COLUMN ranked boolean DEFAULT false NOT NULL""")
+    # An undecided job keeps only what its card shows. The index has the rest.
+    conn.execute("""UPDATE jobs j SET opening_id=l.opening_id,ranked=l.ranked,posting=CASE
+                        WHEN j.status='Not applied yet' THEN j.posting - %s::text[] ELSE j.posting END
+                    FROM job_links l WHERE (l.workspace_id,l.job_id)=(j.workspace_id,j.id)""",
+                 (["title", "company", "url", "employer_key", "salary_cap", "source_facts", "location_scope",
+                   "required_languages", "raw", "workday_posting_key"],))
+    # The jobs' reference to their copies goes first, so a deleted job looks up none.
+    conn.execute("ALTER TABLE jobs DROP COLUMN identity_keys, DROP COLUMN duplicate_of")
+    keep_one_job(conn, [row["opening_id"] for row in conn.execute("""
+        SELECT DISTINCT opening_id FROM jobs WHERE opening_id IS NOT NULL GROUP BY workspace_id,opening_id HAVING count(*)>1""")])
+    conn.execute("""CREATE INDEX jobs_status ON jobs(workspace_id,status);
+                    CREATE INDEX jobs_with_review_fingerprint ON jobs(workspace_id) WHERE review_fingerprint IS NOT NULL;
+                    ALTER TABLE jobs
+                        ADD CONSTRAINT jobs_opening_id_fkey FOREIGN KEY (opening_id) REFERENCES rolewatch_index.openings(id),
+                        ADD CONSTRAINT jobs_one_per_opening UNIQUE (opening_id,workspace_id) DEFERRABLE INITIALLY DEFERRED""")
+
+
+def _output_versioned_facts(conn, _version):
+    # A reader or rules change now rereads in the background and saves only what differs, so no row carries a revision.
+    # The two revision columns stay, unused, until the next migration.
+    conn.execute("""ALTER TABLE rolewatch_index.board_facts_reader
+                        ADD COLUMN read_through text DEFAULT '';
+                    COMMENT ON COLUMN rolewatch_index.board_facts_reader.read_through IS
+                        'The last version the running reader read again. Null once it has read them all.';
+                    ALTER TABLE rolewatch_index.location_key_lists ALTER COLUMN revision DROP NOT NULL;
+                    DROP INDEX rolewatch_index.version_board_facts_revision;
+                    ALTER TABLE rolewatch_index.version_board_facts
+                        ALTER COLUMN revision DROP NOT NULL, DROP COLUMN location_checked;
+                    DROP TRIGGER board_facts_changed_work ON rolewatch_index.version_board_facts;
+                    CREATE TRIGGER board_facts_changed_work AFTER UPDATE ON rolewatch_index.version_board_facts
+                        FOR EACH ROW WHEN ((OLD.opening_id,OLD.location_digest,OLD.facts)
+                                           IS DISTINCT FROM (NEW.opening_id,NEW.location_digest,NEW.facts))
+                        EXECUTE FUNCTION rolewatch_index.queue_opening_work()""")
+
+
+def _drop_revisions(conn, _version):
+    conn.execute("""ALTER TABLE rolewatch_index.version_board_facts DROP COLUMN revision;
+                    ALTER TABLE rolewatch_index.location_key_lists DROP COLUMN revision""")
+
+
+MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
+              (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
+              (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
+              (90, _output_versioned_facts), (91, _drop_revisions))
+SCHEMA_POLL_SECONDS = 2
+# Railway gives the API's pre-deploy migration 1,200 seconds (preDeployTimeoutSeconds). It waits this long for the old
+# worker to drain (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, 120) and for the worker's build if it lags the API's.
+MIGRATION_DRAIN_SECONDS = 600
+
+
+def _schema_version(conn) -> int:
+    if not conn.execute(
+        "SELECT to_regclass('rolewatch_control.schema_migrations') AS ledger"
+    ).fetchone()["ledger"]:
+        return 0
+    return conn.execute(
+        "SELECT COALESCE(max(version), 0) AS version FROM rolewatch_control.schema_migrations"
+    ).fetchone()["version"]
+
+
+def _check_workspace_mode(conn, *, local: bool) -> bool:
+    row = conn.execute("""
+        SELECT EXISTS (SELECT FROM rolewatch_control.workspaces WHERE id=%(local_id)s) AS has_local,
+               EXISTS (SELECT FROM rolewatch_control.workspaces WHERE id NOT IN (%(local_id)s,%(index_id)s)) AS has_hosted
+    """, {"local_id": LOCAL_WORKSPACE_ID, "index_id": INDEX_WORKSPACE_ID}).fetchone()
+    if local and row["has_hosted"]:
+        raise RuntimeError("Use a separate database for local Rolewatch. This database contains WorkOS workspaces.")
+    if not local and row["has_local"]:
+        raise RuntimeError("Use a separate database for WorkOS. This database contains the local workspace.")
+    return row["has_local"]
+
+
+def require_database_schema(*, local: bool, wait_seconds: float = 0):
+    """Refuse to start on a different schema. With wait_seconds, a database that is only behind (the release's
+    migration is still running as the API's pre-deploy command) is polled until it catches up."""
+    deadline = monotonic() + wait_seconds
+    while True:
+        with db(control=True) as conn:
+            version = _schema_version(conn)
+            if version == MIGRATIONS[-1][0]:
+                has_local = _check_workspace_mode(conn, local=local)
+                if local and not has_local:
+                    raise RuntimeError("Local workspace is missing. Run python -m rolewatch.pilot migrate.")
+                return
+        if version > MIGRATIONS[-1][0] or monotonic() >= deadline:
+            raise RuntimeError("Rolewatch database needs an upgrade. Run python -m rolewatch.pilot migrate.")
+        sleep(SCHEMA_POLL_SECONDS)
+
+
+def migrate(*, provision_local: bool = False) -> int:
+    """Apply the pending migrations. They wait for the worker slot first: a deploy starts the new worker, which waits
+    for this schema before it takes the slot, so the slot's holder is the old worker, draining, and no migration runs
+    beside a worker built for the schema before it."""
+    deadline = monotonic() + MIGRATION_DRAIN_SECONDS
+    while True:
+        with db(control=True) as conn:
+            conn.execute("SET LOCAL lock_timeout = '5s'")
+            conn.execute("SET LOCAL statement_timeout = '60s'")
+            conn.execute(SCHEMA_LOCK)
+            version = _schema_version(conn)
+            if version > MIGRATIONS[-1][0]:
+                raise RuntimeError("Rolewatch database schema requires a newer Rolewatch release.")
+            pending = [(number, migration) for number, migration in MIGRATIONS if number > version]
+            if not pending or conn.execute(
+                    "SELECT pg_try_advisory_xact_lock(%s) AS slot", (WORKER_SLOT_LOCK,)).fetchone()["slot"]:
+                for number, migration in pending:
+                    migration(conn, version)
+                    conn.execute("INSERT INTO rolewatch_control.schema_migrations (version) VALUES (%s)", (number,))
+                    version = number
+                has_local = _check_workspace_mode(conn, local=provision_local)
+                if provision_local and not has_local:
+                    conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject) VALUES (%s, %s)",
+                                 (LOCAL_WORKSPACE_ID, LOCAL_SUBJECT))
+                    initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+                return len(pending)
+        if monotonic() >= deadline:
+            raise RuntimeError("A worker still holds the worker slot, so the migration did not run. Stop the old worker "
+                               "and run python -m rolewatch.pilot migrate again.")
+        sleep(WORKER_SLOT_POLL_SECONDS)

@@ -18,7 +18,8 @@ from pathlib import Path
 from uuid import UUID
 
 from .. import index_text, index_version, queues
-from ..store import (APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, JOB_TEXT, PROFILE_DATA, screening_profile)
+from ..job_store import APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, JOB_TEXT, screening_profile
+from ..workspace_store import PROFILE_DATA
 from .posting_facts_sample import read_form, with_payload_facts
 from .recordings import private_path, write_json
 

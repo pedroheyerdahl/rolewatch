@@ -5,8 +5,9 @@ from itertools import batched
 from openai import APIError
 from psycopg.types.json import Jsonb
 
-from . import graph, index_match, index_store, screening_runs, stops, store, title_triage
-from .criteria import stage_brief
+from . import (graph, index_match, index_store, index_work, job_store, screening_runs, stops, store, title_triage,
+               workspace_store)
+from .criteria import criteria_from, stage_brief
 from .paid_usage import PaidUsageLimit
 from .telemetry import failure_reason
 
@@ -18,8 +19,8 @@ class ProfileChanged(RuntimeError):
 
 
 def _assessment_version(posting, snapshot, conn):
-    material = store.screening_posting(posting, conn=conn)
-    return store.assessment_version(material, snapshot, store.POLICY)
+    material = job_store.screening_posting(posting, conn=conn)
+    return job_store.assessment_version(material, snapshot, job_store.POLICY)
 
 
 def candidate_limit():
@@ -38,7 +39,7 @@ def title_triage_enabled():
 
 def workspace_settings():
     with store.db() as conn:
-        profile = store.profile_data(conn)
+        profile = workspace_store.profile_data(conn)
         blocked = [row["key"] for row in conn.execute("SELECT key FROM employer_exclusions")]
     return profile, graph.settings({"profile": {**profile, "blocked_employers": blocked}})
 
@@ -69,7 +70,7 @@ def _reusable_assessments(candidates, snapshot):
         """, (list(postings),)).fetchall()
         # The version names the Workday page state, as the save path computes it.
         return {job["opening_id"]: job for job in jobs if job["current_version"] == _assessment_version(
-            store.as_job(postings[job["opening_id"]], job["key"]), snapshot, conn)}
+            job_store.as_job(postings[job["opening_id"]], job["key"]), snapshot, conn)}
 
 
 def _rank_candidates(run, criteria, settings):
@@ -84,13 +85,13 @@ def _rank_candidates(run, criteria, settings):
 
 def live_run(run):
     profile, settings = workspace_settings()
-    criteria = store.criteria_from(profile)
+    criteria = criteria_from(profile)
     candidates, rank_error = _rank_candidates(run, criteria, settings)
     ranked = {row["id"] for row in candidates if row["ranked"]}
     with store.db(control=True) as conn:
         # Prioritize closure checks on candidates missing from the daily Workday file. Screening never waits for them.
         index_store.request_closure_checks(conn, [row["id"] for row in candidates])
-    snapshot = store.screening_profile(profile)
+    snapshot = job_store.screening_profile(profile)
     triage_brief = stage_brief(criteria, "title_triage")
     reusable = _reusable_assessments(candidates, snapshot)
     due = [row["posting"]["title"] for row in candidates if row["id"] not in reusable]
@@ -102,13 +103,13 @@ def live_run(run):
     for batch_refs in batched(refs, SAVE_BATCH_SIZE):
         with store.db(control=True) as index, store.db() as conn:
             store.check_run_cancelled(conn, run["id"], lock=True)
-            batch = index_store.match_postings(index, batch_refs, lock=True)
+            batch = index_work.match_postings(index, batch_refs, lock=True)
             if not batch:
                 continue
             saved += len(batch)
-            profile = store.profile_data(conn, lock=True)
-            if (store.screening_profile(profile) != snapshot
-                    or stage_brief(store.criteria_from(profile), "title_triage") != triage_brief):
+            profile = workspace_store.profile_data(conn, lock=True)
+            if (job_store.screening_profile(profile) != snapshot
+                    or stage_brief(criteria_from(profile), "title_triage") != triage_brief):
                 raise ProfileChanged
             newly_ranked, matched_jobs, queued, saved_jobs = [], [], 0, False
             for row in batch:
@@ -120,7 +121,7 @@ def live_run(run):
                     continue
                 if row["posting"]["title"] in skipped:
                     continue
-                job_id, inserted = store.ingest_posting(conn, row, profile, run["id"], ranked=ranks)
+                job_id, inserted = job_store.ingest_posting(conn, row, profile, run["id"], ranked=ranks)
                 if job_id:
                     matched_jobs.append(job_id)
                     queued += inserted

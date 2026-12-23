@@ -24,7 +24,8 @@ from pathlib import Path
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import ai_steps, employer, index_dedup, index_match, index_store, index_text, index_version, read_reuse, store
+from . import (ai_steps, discovery_store, employer, index_dedup, index_match, index_text, index_version, read_reuse,
+               store)
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event
 
@@ -386,7 +387,7 @@ def trim(check_stopping, *, apply):
 def retention_tick():
     """Run retention when the last completed run is a day old. The worker retries a failed run the next hour."""
     with db(control=True) as conn:
-        last = index_store.last_coverage_scorecard(conn, SAMPLE)
+        last = discovery_store.last_coverage_scorecard(conn, SAMPLE)
     if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
         return
     employer.expire_pages()
@@ -395,7 +396,7 @@ def retention_tick():
     except IndexNotReady:
         return
     with db(control=True) as conn:
-        index_store.save_coverage_scorecard(conn, SAMPLE, card)
+        discovery_store.save_coverage_scorecard(conn, SAMPLE, card)
     event("index_retention_saved", applied=card["applied"], seconds=card["seconds"], **{
         f"{step}_rows": total["rows"] for step, total in card["steps"].items()})
 

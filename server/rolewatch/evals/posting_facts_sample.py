@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, UTC
 from pathlib import Path
 
-from .. import index_text, index_version, store
+from .. import index_text, index_version, job_store, store
 from ..boards import ats_lead
 from ..boards.application import Form, read_form as read_application_form
 from ..boards.facts import board_facts
@@ -34,7 +34,7 @@ REVIEW_ROWS = 60
 # holds now. A crawl that changed the posting moves current_version before its screening completes, so a job in
 # that window is left out rather than paired with the verdict on its previous version.
 CURRENT_POSTINGS = f"""
-SELECT j.workspace_id::text AS workspace, j.id AS job_id, j.company, j.title, j.url, v.posting, {store.JOB_TEXT} AS description_body,
+SELECT j.workspace_id::text AS workspace, j.id AS job_id, j.company, j.title, j.url, v.posting, {job_store.JOB_TEXT} AS description_body,
        split_part(j.posting->>'key', ':', 1) AS kind, a.version, a.result
 FROM jobs j
 JOIN assessments a ON a.workspace_id=j.workspace_id AND a.version=j.current_version AND a.state='complete'
@@ -106,7 +106,7 @@ def posting_board_facts(kind, raw, posting):
 
 def with_payload_facts(posting, job):
     """A saved posting with the facts its job's own board payload states, for one that names no index version."""
-    kind = store.board_kind(job, ats_lead(job.get("url", "")))
+    kind = job_store.board_kind(job, ats_lead(job.get("url", "")))
     return {**posting, "board_facts": posting_board_facts(kind, job.get("raw") or {}, posting)}
 
 

@@ -18,17 +18,18 @@ them. For changes to the web interface, read [Frontend design](DESIGN.md).
 
 - Web routes live in `web/app/`. Shared web UI and helpers live in
   `web/components/` and `web/lib/`. API behavior starts in
-  `server/rolewatch/api.py`.
+  `server/rolewatch/api.py` and its `api_*.py` routes.
 - Collection, the shared job index, matching, and assessment start in
   `collector.py`, `index_crawl.py`, `index_cascade.py`, and `graph.py` under
   `server/rolewatch/`.
 - Persistence and recovery start in `server/rolewatch/store.py` and
-  `server/rolewatch/worker.py`. Workspace data shares one set of tables with
+  `server/rolewatch/worker.py`. A workspace's jobs are in `job_store.py`, its
+  account and profile in `workspace_store.py`, and the index in `index_*.py`. Workspace data shares one set of tables with
   composite keys and PostgreSQL row-level security. Use `store.db()` inside
   the bound workspace and `store.db(control=True)` for authorized database-wide
   work. Prepare databases with `python -m rolewatch.pilot migrate`.
   A fresh database gets `server/rolewatch/baseline.sql` (schema 78); later
-  upgrades append to `MIGRATIONS` in `store.py`, numbered main's last + 1.
+  upgrades append to `MIGRATIONS` in `migrations.py`, numbered main's last + 1.
   Never edit the baseline, and keep one-time data repairs out of `MIGRATIONS`.
 
 Delegate read-only searching and file reading to the Haiku helpers in
