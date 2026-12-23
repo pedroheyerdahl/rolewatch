@@ -81,7 +81,8 @@ def sample(conn):
         ) cell
         JOIN rolewatch_index.posting_presence p USING (source_id, posting_key) {VERSION_JOIN}
         WHERE cell.n <= %s""", (CLOSED_WITHIN, PER_CELL)).fetchall()
-    return [row | {"url": index_text.unpack(conn, row.pop("posting")).get("url")} for row in (*inbox, *held_open, *closed)]
+    return [row | {"url": row.pop("posting").get("url")}
+            for row in index_text.describe(conn, (*inbox, *held_open, *closed))]
 
 
 def check(rows, check_cancelled):

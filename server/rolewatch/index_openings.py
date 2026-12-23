@@ -130,7 +130,7 @@ def refresh_openings(conn, opening_ids):
         return 0
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id=ANY(%s) ORDER BY id FOR UPDATE", (opening_ids,))
     # A closed opening keeps the version it showed, unless a merge or its reversal moved that one away.
-    latest = conn.execute(f"""
+    latest = index_text.describe(conn, conn.execute(f"""
         SELECT o.id,p.present,CASE WHEN p.version_id<>o.current_version_id THEN p.version_id END AS version_id,
                CASE WHEN p.version_id<>o.current_version_id THEN p.posting END AS posting
         FROM rolewatch_index.openings o CROSS JOIN LATERAL (
@@ -142,7 +142,7 @@ def refresh_openings(conn, opening_ids):
             ORDER BY p.present DESC,(s.kind=ANY(%s)),{LAST_SEEN} DESC,v.version LIMIT 1) p
         WHERE o.id=ANY(%s) AND (p.present OR NOT EXISTS (
             SELECT FROM rolewatch_index.posting_versions v WHERE (v.id,v.opening_id)=(o.current_version_id,o.id)))
-    """, (list(FEEDS), opening_ids)).fetchall()
+    """, (list(FEEDS), opening_ids)))
     rows = conn.execute("""
         UPDATE rolewatch_index.openings o SET
             current_version_id=COALESCE(latest.version_id,o.current_version_id),
@@ -155,7 +155,7 @@ def refresh_openings(conn, opening_ids):
           AND (latest.version_id IS NOT NULL OR o.state<>CASE WHEN latest.present THEN 'open' ELSE 'closed' END)
         RETURNING o.state,old.state AS was
     """, ([row["id"] for row in latest], [row["version_id"] for row in latest],
-          [row["posting"] and index_text.unpack(conn, row["posting"])["title"] for row in latest],
+          [row["posting"] and row["posting"]["title"] for row in latest],
           [row["present"] for row in latest], opening_ids)).fetchall()
     return sum(row["state"] == "closed" != row["was"] for row in rows)
 
@@ -183,8 +183,8 @@ def unmerge_opening(conn, opening_id):
                       AND posting->>'key'=ANY(%s)""", (opening_id, into_id, merge["posting_keys"]))
     keep_one_job(conn, [opening_id])
     returned = {key for posting in moved for key in posting_identity_keys(posting)}
-    held = [index_text.unpack(conn, row["posting"]) for row in conn.execute(
-        "SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (into_id,))]
+    held = [row["posting"] for row in index_text.describe(conn, conn.execute(
+        "SELECT posting FROM rolewatch_index.posting_versions WHERE opening_id=%s", (into_id,)))]
     kept = {key for posting in held for key in posting_identity_keys(posting)}
     # The older opening dates from its earliest remaining posting, so the postings of its other merges keep theirs.
     published = min(filter(None, (published_time(posting.get("raw") or {}) for posting in held)), default=None)
