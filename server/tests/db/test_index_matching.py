@@ -535,6 +535,29 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     ]
 
 
+def test_live_match_refreshes_a_registry_name_without_replacing_the_assessment(match_search, monkeypatch):
+    run, _, screen = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    with store.db(control=True) as conn:
+        conn.execute("INSERT INTO rolewatch_index.employers(key,name,quality) VALUES ('acme','Acme',1)")
+        conn.execute("""UPDATE rolewatch_index.openings SET employer_key='acme',signed_version_id=current_version_id
+                        WHERE title='Engineer 1'""")
+    run()
+    assert len(screen()) == 3
+
+    client = TestClient(api.app)
+    job = next(j for j in client.get("/api/jobs/browse?queue=review").json()["jobs"] if j["title"] == "Engineer 1")
+    assert job["company"] == "Acme"
+    for name in ("Acme Engineering", "Acme"):
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_index.employers SET name=%s WHERE key='acme'", (name,))
+        run()
+        changed = next(j for j in client.get("/api/jobs/browse?queue=review").json()["jobs"] if j["id"] == job["id"])
+        assert (changed["company"], changed["version"]) == (name, job["version"])
+        assert client.get(f"/api/jobs/{job['id']}").json()["company"] == name
+    assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
+
+
 def test_a_search_holds_only_the_openings_of_the_batch_it_saves(match_search, monkeypatch):
     run, _, _ = match_search
     monkeypatch.setattr(index_cascade, "SAVE_BATCH_SIZE", 1)

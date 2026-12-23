@@ -263,6 +263,16 @@ def test_a_registry_name_change_reuses_the_assessment_by_the_saved_employer_key(
     # The index matches a posting with its board's saved facts and the registry's name for the employer.
     renamed = {**list_in_index(conn, posting)[0], "company": "LinkedIn Job Wrapping"}
     assert not job_store.version_posting(conn, renamed, profile, run)
+    saved_job = "SELECT company,review_fingerprint,ctid::text FROM jobs WHERE id=%s"
+    updated = conn.execute(saved_job, (job_id,)).fetchone()
+    assert updated["company"] == renamed["company"]
+    assert updated["review_fingerprint"] is None
+    assert not job_store.version_posting(conn, renamed, profile, run)
+    assert conn.execute(saved_job, (job_id,)).fetchone() == updated
+    # A cosmetic URL change on the renamed card still uses the original assessment.
+    relinked = {**renamed, "url": renamed["url"] + "?utm_source=registry"}
+    assert not job_store.version_posting(conn, relinked, profile, run)
+    assert job_posting(conn, job_id)["url"] == relinked["url"]
     assert job_store.version_posting(conn, {**renamed, "company": "Other Co", "employer_key": "otherco"}, profile, run)
 
 

@@ -338,7 +338,7 @@ JOB_TEXT = index_text.body_of("j.description_digest")
 PUBLISHED_AT = "COALESCE(%(raw)s::jsonb->>'publishedAt', %(raw)s::jsonb->>'first_published')"
 PUBLISHED = f"posting_published=COALESCE({PUBLISHED_AT},posting_published)"
 JOB_CHANGED = """(posting IS DISTINCT FROM %(posting)s OR description_digest IS DISTINCT FROM %(description)s
-    OR review_fingerprint IS DISTINCT FROM %(fingerprint)s)"""
+    OR review_fingerprint IS DISTINCT FROM %(fingerprint)s OR company IS DISTINCT FROM %(company)s)"""
 
 
 def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
@@ -346,7 +346,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     facts = PostingFacts.model_validate(posting["board_facts"])
     pay = card_pay(posting, facts) or "Not disclosed"
     job_id = posting_id(posting)
-    current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
+    current = conn.execute("""SELECT current_version,status,company,url,posting->>'application_url' AS application_url,
                                      posting->>'index_board_version' AS index_board_version,
                                      review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
@@ -375,8 +375,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     if current and current["current_version"] == version:
         updates = {key: posting.get(key) for key in ("application_url", index_version.INDEX_BOARD_VERSION)
                    if current[key] != posting.get(key)}
-        if updates or current["url"] != posting["url"] or current["review_fingerprint"] != fingerprint:
-            conn.execute(f"""UPDATE jobs SET url=%(url)s,posting=posting || %(updates)s,{PUBLISHED},
+        if (updates or current["url"] != posting["url"] or current["company"] != posting["company"]
+                or current["review_fingerprint"] != fingerprint):
+            conn.execute(f"""UPDATE jobs SET company=%(company)s,url=%(url)s,posting=posting || %(updates)s,{PUBLISHED},
                                  review_fingerprint=%(fingerprint)s WHERE id=%(id)s""", job | {"updates": Jsonb(updates)})
         existing = conn.execute(f"""SELECT state,({WORKDAY_READY_RETRY}) AS detail_retry
             FROM assessments WHERE version=%(version)s""",
@@ -418,7 +419,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                         == screening_content(material, employer)):
                     conn.execute(f"""UPDATE jobs SET company=%(company)s,url=%(url)s,posting=%(posting)s,{PUBLISHED},
                                          review_fingerprint=%(fingerprint)s
-                                     WHERE id=%(id)s AND {JOB_CHANGED}""", job)
+                                     WHERE id=%(id)s AND ({JOB_CHANGED} OR url IS DISTINCT FROM %(url)s)""", job)
                     return False
     previous = conn.execute(
         f"""INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,description_digest,
