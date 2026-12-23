@@ -263,7 +263,7 @@ def test_remote_detail_demand_waits_for_funding(boards, model_key, monkeypatch):
         store.save_posting_facts(location, index_store.location_digest(remote, index_version.read_board_facts("greenhouse", remote)),
                                  index_version.validate_facts(index_version.read_board_facts("greenhouse", remote)), conn=conn)
     settings = Settings(residence="BR", work_arrangements=["remote"])
-    assert opening in {row["id"] for row in index_match.match(None, {}, settings)}
+    assert opening in {row["id"] for row in index_match.match(None, {}, settings).postings}
 
     calls = []
     claim = Claim(value=ApplicationRequirement(kind="residency", country="US"), source="description",
@@ -287,7 +287,7 @@ def test_remote_detail_demand_waits_for_funding(boards, model_key, monkeypatch):
     assert {row["step_digest"] for row in index_rows("SELECT step_digest FROM rolewatch_index.saved_facts")} == {
         location, detail,
     }
-    assert opening not in {row["id"] for row in index_match.match(None, {}, settings)}
+    assert opening not in {row["id"] for row in index_match.match(None, {}, settings).postings}
 
 
 def test_funded_detail_queue_rotates_failed_and_duplicate_reads(boards, model_key, monkeypatch):

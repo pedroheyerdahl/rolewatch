@@ -35,7 +35,8 @@ def test_query_embedding_reuses_only_the_same_workspace_brief(workspace_database
     assert embed.call_count == 3
 
 
-def test_preview_reserves_screening_slots_for_focus_without_duplicate_openings(boards, monkeypatch):
+@pytest.mark.parametrize("focus_cut", [False, True])
+def test_preview_reserves_screening_slots_for_focus_without_duplicate_openings(boards, monkeypatch, focus_cut):
     boards.rows[BOARD] = [listing(number) for number in range(1, 15)]
     crawl()
     embed = Mock(return_value=([[1, 0], [0, 1]], 0))
@@ -48,10 +49,23 @@ def test_preview_reserves_screening_slots_for_focus_without_duplicate_openings(b
             JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
         """, (index_match.embedding_model(),))
 
-    matches = index_match.match(None, {"titles": ["Software Engineer"], "skills": ["Rust"]},
-                              Settings(), limit=14, queue_fact_reads=False, focus_slots=(9, 3))
+    if focus_cut:
+        original = index_match.ordered_candidates
 
-    assert [row["id"] for row in matches] == [*range(1, 10), 13, 14, 10, 11, 12]
+        def rank(conn, vectors, settings, excluded):
+            ranked = original(conn, vectors, settings, excluded)
+            if vectors == [[0, 1]]:
+                yield next(ranked)
+                raise index_match.RankingCut
+            yield from ranked
+
+        monkeypatch.setattr(index_match, "ordered_candidates", rank)
+    matches = index_match.match(None, {"titles": ["Software Engineer"], "skills": ["Rust"]},
+                                Settings(), limit=14, queue_fact_reads=False, focus_slots=(9, 3))
+
+    expected = [*range(1, 10), 13, 10, 11, 12, 14] if focus_cut else [*range(1, 10), 13, 14, 10, 11, 12]
+    assert [row["id"] for row in matches.postings] == expected
+    assert matches.ranking_cut is focus_cut
     embed.assert_called_once_with(["Software Engineer", "Software Engineer\nRust"], step=index_match.QUERY_STEP)
 
 
@@ -306,7 +320,7 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
         bounded = Mock(wraps=index_match.bounded)
         preview.setattr(index_match, "bounded", bounded)
         preview.setattr(index_match, "query_vectors", lambda _: vectors)
-        matches = index_match.match(None, {}, Settings(), limit=5)
+        matches = index_match.match(None, {}, Settings(), limit=5).postings
         assert [row["id"] for row in matches] == [opening for opening, _ in exact[:5]]
         assert [call.args[2].get("depth") or call.args[2]["finalists"] for call in bounded.call_args_list if {"depth", "finalists"} & call.args[2].keys()] == [index_match.FIRST_DEPTH * index_match.FINALISTS_PER_PLACE]
     with store.db(control=True) as conn:
@@ -372,7 +386,9 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
     settings = Settings(work_arrangements=["remote"], residence="BR")
     started = datetime.now()
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [first["id"]]
+        matches = index_match.match(LOCAL_WORKSPACE_ID, {}, settings)
+    assert [row["id"] for row in matches.postings] == [first["id"]]
+    assert matches.ranking_cut
     assert datetime.now() - started < timedelta(seconds=10)
     cut, = [record for record in caplog.records if record.message == "index_match_cut"]
     assert (cut.candidates, cut.workspace_id) == (1, str(LOCAL_WORKSPACE_ID))

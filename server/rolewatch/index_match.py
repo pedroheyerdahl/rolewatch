@@ -6,6 +6,7 @@ from itertools import batched, islice
 from datetime import UTC, datetime
 from decimal import Decimal
 from time import monotonic
+from typing import NamedTuple
 
 from openai import OpenAIError
 from psycopg import sql
@@ -455,13 +456,19 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
                     return
 
 
+class MatchResult(NamedTuple):
+    postings: list[dict]
+    ranking_cut: bool
+
+
 def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fact_reads=True, focus_slots=None):
     """Return the ranked postings that pass eligibility in one read snapshot, then those of the companies the
-    workspace covers that rank below the cut or have no rank yet."""
+    workspace covers that rank below the cut or have no rank yet. A ranking cut can return usable postings
+    without exhausting the pool."""
     limit = MATCH_CANDIDATES if limit is None else limit
     rank_seconds = MATCH_SECONDS if rank_seconds is None else rank_seconds
     if limit <= 0:
-        return []
+        return MatchResult([], False)
     excluded = []
     if workspace is not None:
         with bind_workspace(workspace), db() as conn:
@@ -474,15 +481,16 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
     steps = fact_steps()
     detail_candidates = set() if queue_fact_reads else None
     with db(control=True, read_snapshot=True) as conn:
-        cut = []
+        ranking_cut = False
 
         def until_cut(order):
+            nonlocal ranking_cut
             # Ending the order, rather than raising through the page checks, still checks the page it was filling.
             try:
                 for opening, _ in order:
                     yield opening
             except RankingCut:
-                cut.append(True)
+                ranking_cut = True
 
         def collect(vectors, count, excluded_ids):
             return [ref for ref, result in checked_openings(
@@ -506,7 +514,7 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
             finally:
                 _deadline.reset(token)
             candidates = list(dict.fromkeys([*first, *extra, *candidates[title_slots:]]))[:limit]
-        if cut:
+        if ranking_cut:
             # Screen what was found rather than hold the snapshot. The next search ranks again.
             event("index_match_cut", level="warn", workspace_id=workspace and str(workspace), seconds=rank_seconds,
                   candidates=len(candidates), limit=limit)
@@ -524,4 +532,4 @@ def match(workspace, brief, settings, *, limit=None, rank_seconds=None, queue_fa
         if detail_due:
             with db(control=True) as conn:
                 index_work.demand_detail_reads(conn, detail_due)
-    return postings
+    return MatchResult(postings, ranking_cut)

@@ -75,7 +75,8 @@ def _reusable_assessments(candidates, snapshot):
 
 def _rank_candidates(run, criteria, settings):
     try:
-        return index_match.match(run["workspace_id"], criteria, settings, limit=candidate_limit()), None
+        postings, ranking_cut = index_match.match(run["workspace_id"], criteria, settings, limit=candidate_limit())
+        return postings, "timeout" if ranking_cut else None
     except (APIError, PaidUsageLimit, TimeoutError) as error:
         reason = failure_reason(error)
         if not isinstance(error, PaidUsageLimit):
@@ -98,7 +99,8 @@ def live_run(run):
     triage = _triage(due, triage_brief)
     skipped = triage.skipped if triage else set()
     refs = [(row["id"], row["version"]) for row in candidates]
-    saved = 0
+    hydrated = 0
+    matched_any = False
     # Each batch holds only its own openings, so crawls and other accounts' searches wait seconds, not the whole save.
     for batch_refs in batched(refs, SAVE_BATCH_SIZE):
         with store.db(control=True) as index, store.db() as conn:
@@ -106,7 +108,7 @@ def live_run(run):
             batch = index_work.match_postings(index, batch_refs, lock=True)
             if not batch:
                 continue
-            saved += len(batch)
+            hydrated += len(batch)
             profile = workspace_store.profile_data(conn, lock=True)
             if (job_store.screening_profile(profile) != snapshot
                     or stage_brief(criteria_from(profile), "title_triage") != triage_brief):
@@ -131,12 +133,14 @@ def live_run(run):
             if run["requested"] and matched_jobs:
                 screening_runs.prioritize_matched_assessments(conn, matched_jobs)
             if matched_jobs:
+                matched_any = True
                 screening_runs.record_run_progress(conn, run["id"], seen=len(matched_jobs), new_versions=queued,
                                                    inbox_changed=saved_jobs or bool(newly_ranked))
 
-    issue = (triage.issue if triage else None) or ("posting_changed" if saved != len(candidates) else None)
-    state = "error" if rank_error and not saved else "partial" if issue or rank_error else "ok"
+    issue = (triage.issue if triage else None) or ("posting_changed" if hydrated != len(candidates) else None)
+    state = "error" if rank_error and not matched_any else "partial" if issue or rank_error else "ok"
     with store.db() as conn:
         store.check_run_cancelled(conn, run["id"], lock=True)
         screening_runs.save_run_step(conn, run["id"], "index_match", "Index matching", state=state,
-                                     seen=saved, category=issue, error=rank_error)
+                                     seen=hydrated, category=issue or ("timeout" if rank_error == "timeout" else None),
+                                     error=rank_error)

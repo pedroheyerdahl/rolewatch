@@ -1,6 +1,7 @@
 from tests.search_fixtures import ingest_fixture, new_workspace
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock
@@ -68,7 +69,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
         store.save_posting_facts(previous[0], key, PostingFacts(), (previous[1], reply), conn=conn)
         store.save_posting_facts(location, index_store.location_digest(posting, index_version.read_board_facts("greenhouse", posting)), PostingFacts(), conn=conn)
     settings = Settings(residence="BR", work_arrangements=["remote"])
-    assert len(index_match.match(None, {}, settings)) == 1
+    assert len(index_match.match(None, {}, settings).postings) == 1
 
     # The index carries it to the current digest without a model read, so the requirement excludes the opening.
     with store.db(control=True) as conn:
@@ -79,7 +80,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
         row = conn.execute("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
                            (detail, key)).fetchone()
     assert row["reading"] == {name: value for name, value in reply.items() if name != "primary_work"}
-    assert index_match.match(None, {}, settings) == []
+    assert index_match.match(None, {}, settings).postings == []
 
 
 def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):
@@ -113,14 +114,14 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2, raising=False)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [tagged_id, unknown_id]
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings).postings] == [tagged_id, unknown_id]
     # The openings the match kept without a location read wait for a screening, so it asks the index for no read.
     location = digests([step])[step]
     assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
     with store.db(control=True) as conn:
         store.save_posting_facts(location, index_store.location_digest(tagged, index_version.read_board_facts("ashby", tagged)), PostingFacts(), conn=conn)
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings).postings] == [unknown_id]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
         conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
@@ -144,7 +145,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
             assert excluded_id in without_embeddings(conn)
         with store.bind_workspace(LOCAL_WORKSPACE_ID):
             # The page check, which reads the facts directly, decides it.
-            assert (excluded_id in [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)]) == kept
+            assert (excluded_id in [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings).postings]) == kept
         with store.db(control=True) as conn:
             index_work.save_location_keys(conn, settled_scan(conn))
             assert (excluded_id in without_embeddings(conn)) == kept
@@ -352,7 +353,7 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     # A new search reuses those reads before ranking, including keys computed before either read existed.
     assert index_facts.refresh_location_keys()
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    kept = index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"]))
+    kept = index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"])).postings
     assert {row["posting"]["url"] for row in kept} == {f"{ACME_JOB}{i}" for i in (2, 3, 5)}
 
 
@@ -436,7 +437,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         for workspace, refs in ((LOCAL_WORKSPACE_ID, expected[1:]), (None, expected)):
             hydrate.reset_mock()
-            rows = index_match.match(workspace, brief, settings, limit=2)
+            rows = index_match.match(workspace, brief, settings, limit=2).postings
             assert [(row["id"], row["version"]) for row in rows] == refs
             hydrate.assert_called_once_with(ANY, refs)
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == []
@@ -570,6 +571,80 @@ def test_covering_a_company_brings_its_openings_below_the_ranking_cut(match_sear
     with store.db(control=True) as conn:
         conn.execute("UPDATE covered_companies SET workspace_id=%s", (other,))
     assert [row["shown"] for row in on_board()] == [False, True, True]
+
+
+@pytest.mark.parametrize(("outcome", "step_state", "seen", "scheduled"), [
+    ("empty", "ok", 0, 0),
+    ("cut", "error", 0, 0),
+    ("partial", "partial", 1, 1),
+    ("covered", "partial", 3, 3),
+    ("after_success", "error", 0, 0),
+    ("blocked", "error", 1, 0),
+])
+def test_search_status_reflects_ranking_deadline(match_search, monkeypatch, outcome, step_state, seen, scheduled):
+    run, _, screen = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    client = TestClient(api.app)
+    previous = applied = None
+
+    def status():
+        response = client.get("/api/matching")
+        assert response.status_code == 200
+        return response.json()
+
+    if outcome == "after_success":
+        run()
+        assert len(screen()) == 3
+        previous = status()["updated_at"]
+        assert previous is not None
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            applied = conn.execute("SELECT id FROM jobs ORDER BY id LIMIT 1").fetchone()["id"]
+            job_store.record_status(conn, applied, "Submitted")
+    if outcome == "covered":
+        with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+            conn.execute("""INSERT INTO covered_companies(key,name,source_id)
+                            SELECT 'acme','Acme',id FROM rolewatch_index.sources WHERE url=%s""", (BOARD,))
+
+    original = index_match.ordered_candidates
+
+    def rank(*args):
+        if outcome == "empty":
+            return
+        if outcome in ("partial", "blocked"):
+            yield next(original(*args))
+        raise index_match.RankingCut
+
+    monkeypatch.setattr(index_match, "ordered_candidates", rank)
+    if outcome == "blocked":
+        match = index_match.match
+
+        def match_then_block(*args, **kwargs):
+            result = match(*args, **kwargs)
+            candidate, = result.postings
+            response = client.put("/api/companies/block", json={"name": candidate["posting"]["company"], "blocked": True})
+            assert response.status_code == 200
+            return result
+
+        monkeypatch.setattr(index_match, "match", match_then_block)
+
+    run_id = run()
+    assert len(screen()) == scheduled
+    reason = None if outcome == "empty" else "timeout"
+    assert index_rows(
+        "SELECT state,seen,error,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id,
+    ) == [{"state": step_state, "seen": seen, "error": reason, "category": reason}]
+    finished, = index_rows("SELECT state,finished_at FROM runs WHERE id=%s", run_id)
+    assert finished["state"] == ("complete" if outcome == "empty" else "partial")
+    current = status()
+    assert current["onboarding"]["search_completed"] is (step_state != "error" or previous is not None)
+    if step_state == "error":
+        assert current["updated_at"] == previous
+    else:
+        assert datetime.fromisoformat(current["updated_at"]) == finished["finished_at"]
+    if outcome == "blocked":
+        assert not index_rows("SELECT id FROM jobs")
+    if applied:
+        assert index_rows("SELECT status FROM jobs WHERE id=%s", applied) == [{"status": "Submitted"}]
 
 
 @pytest.mark.parametrize("rank_error", ["timeout", "rate_limited", "openai_billing"])

@@ -1670,9 +1670,10 @@ def test_overlapping_guest_previews_keep_connections_free_for_nested_fact_reads(
     def match(_workspace, brief, _settings, **_options):
         title, = brief["titles"]
         matching.wait()
-        return [{"id": number, "posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}",
-                                                        index_board_version="fixture", board_facts={})}
-                for number in (1, 2)]
+        postings = [{"id": number, "posting": index_posting(f"{title[-1]}{number}", title=f"{title} Opening {number}",
+                                                            index_board_version="fixture", board_facts={})}
+                    for number in (1, 2)]
+        return index_match.MatchResult(postings, False)
 
     @contextmanager
     def claim(step, key):

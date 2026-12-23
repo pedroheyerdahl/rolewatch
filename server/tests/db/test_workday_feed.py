@@ -50,7 +50,7 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
         list_posting(conn, site["url"], listed, seen_at=SLOT)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     settings = Settings(residence="BR", work_arrangements=["remote"])
-    match, = index_match.match(None, {}, settings)
+    match, = index_match.match(None, {}, settings).postings
     posting = job_store.screening_posting(match["posting"])
     assert index_store.collected_posting(posting) is None
     assert index_store.collected_posting(posting) is None
@@ -98,13 +98,13 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     store.save_posting_facts(location, key, facts)
     with store.db(control=True) as conn:
         assert not index_work.unchecked_versions(conn, location, [match["id"]])
-    assert not index_match.match(None, {}, settings)
-    assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"}))
+    assert not index_match.match(None, {}, settings).postings
+    assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"})).postings
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.workday_details SET expires_at='epoch'")
     # Even an existing answer for the incomplete feed cannot stand in for the expired page.
     store.save_posting_facts(location, description_facts.read_key(posting, description_facts.LOCATION_STEP), facts)
-    assert index_match.match(None, {}, settings)
+    assert index_match.match(None, {}, settings).postings
 
 
 def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(disposable_database, tmp_path):

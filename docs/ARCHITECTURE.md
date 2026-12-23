@@ -79,6 +79,10 @@ location reads. Each run evaluates the
 same free stages over the whole index. The workspace reuses its saved Search
 Brief embeddings when the inputs and embedding model match.
 Candidates without a reusable assessment enter [title triage](AI_WORKFLOWS.md#51-title-triage).
+A ranking deadline keeps the candidates already found and reports a partial run.
+If matching saved no usable work, its step records a timeout and the run does not
+advance the inbox's last matching time or complete first-search onboarding.
+A search that finishes with no matches still counts as complete.
 
 ### One job per opening
 
