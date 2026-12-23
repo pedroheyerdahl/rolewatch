@@ -285,10 +285,15 @@ def test_board_team_change_updates_review_group_without_rescreening(conn, profil
     assert version_posting(conn, posting, profile, run)
     job_id = posting_id(posting)
     conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
-    # The board's publish date is kept on the job, and stays when a later payload states none.
-    revised = {**posting, "raw": {"categories": {"team": "Governance"}, "publishedAt": "2025-01-07",
-                                  "first_published": "2025-01-01"}}
-    assert not version_posting(conn, revised, profile, run)
+    # The publish date can change on its own. The primary field takes precedence.
+    dated = {**posting, "raw": {**posting["raw"], "publishedAt": "2025-01-07", "first_published": "2025-01-01"}}
+    assert not version_posting(conn, dated, profile, run)
+    stored = conn.execute("SELECT posting_published,ctid FROM jobs WHERE id=%s", (job_id,)).fetchone()
+    assert stored["posting_published"] == "2025-01-07"
+    assert not version_posting(conn, dated, profile, run)
+    assert conn.execute("SELECT ctid FROM jobs WHERE id=%s", (job_id,)).fetchone()["ctid"] == stored["ctid"]
+
+    # A later payload with different grouping metadata keeps the last stated publish date.
     revised = {**posting, "raw": {"categories": {"team": "Governance"}}}
     assert not version_posting(conn, revised, profile, run)
 

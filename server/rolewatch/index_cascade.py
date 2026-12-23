@@ -5,7 +5,7 @@ from itertools import batched
 from openai import APIError
 from psycopg.types.json import Jsonb
 
-from . import (graph, index_match, index_store, index_work, job_store, screening_runs, stops, store, title_triage,
+from . import (graph, index_match, index_store, index_version, index_work, job_store, screening_runs, stops, store, title_triage,
                workspace_store)
 from .criteria import criteria_from, stage_brief
 from .paid_usage import PaidUsageLimit
@@ -64,7 +64,8 @@ def _reusable_assessments(candidates, snapshot):
         return {}
     with store.db() as conn:
         jobs = conn.execute("""
-            SELECT j.opening_id,j.id AS job_id,j.ranked,j.current_version,j.company,j.posting->>'key' AS key
+            SELECT j.opening_id,j.id AS job_id,j.ranked,j.current_version,j.company,j.posting->>'key' AS key,
+                   j.posting->>'index_board_version' AS board_version
             FROM jobs j JOIN assessments a ON (a.workspace_id,a.version)=(j.workspace_id,j.current_version)
             WHERE j.opening_id=ANY(%s) AND a.state IN ('complete','queued','running') AND j.status='Not applied yet'
         """, (list(postings),)).fetchall()
@@ -116,8 +117,9 @@ def live_run(run):
             newly_ranked, matched_jobs, queued, saved_jobs = [], [], 0, False
             for row in batch:
                 known, ranks = reusable.get(row["id"]), row["id"] in ranked
-                # The assessment can match the original name while the card still shows an intervening rename.
-                if known and known["company"] == row["posting"]["company"]:
+                # Assessment identity can stay the same when a new board version or a company rename changes the card.
+                if known and (known["company"], known["board_version"]) == (
+                        row["posting"]["company"], row["posting"][index_version.INDEX_BOARD_VERSION]):
                     matched_jobs.append(known["job_id"])
                     if ranks and not known["ranked"]:
                         newly_ranked.append(known["job_id"])

@@ -473,7 +473,7 @@ def test_live_match_requeues_assessments_when_their_board_facts_change(match_sea
     assert index_rows("SELECT count(*) AS n FROM assessments WHERE state='complete'") == [{"n": 3}]
 
 
-def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search, monkeypatch):
+def test_live_match_screens_index_only_jobs_and_reuses_assessments(boards, match_search, monkeypatch):
     run, profile, screen = match_search
     title_batches = []
 
@@ -498,19 +498,33 @@ def test_live_match_screens_index_only_jobs_and_reuses_assessments(match_search,
     assert index_rows("SELECT DISTINCT state,result->>'outcome' AS outcome FROM assessments") == [
         {"state": "complete", "outcome": "strong"},
     ]
-    # A job matched only because its company is covered becomes ranked even when the assessment is reused.
+    # A covered-only job becomes ranked on a repeat match. Only the other job with a new card needs ingestion.
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         conn.execute("UPDATE jobs SET ranked=false WHERE id=%s", (job_id,))
+    other, = index_rows("SELECT id,current_version FROM jobs WHERE title='Engineer 2'")
+    published = "2026-12-03T00:00:00+00:00"
+    # The metadata gives the posting a new board version without adding screening facts.
+    boards.rows[BOARD][1] = listing(2, first_published=published,
+                                    metadata=[{"name": "Job category", "value": "Engineering"}])
+    crawl(hours=12)
     with monkeypatch.context() as reuse:
         reuse.setattr(job_store, "ingest_posting", ingest := Mock(wraps=job_store.ingest_posting))
         run()
+        ingest.assert_called_once()
+        with store.bind_workspace(LOCAL_WORKSPACE_ID):
+            assert api_jobs.detail(other["id"])["posted_at"].isoformat() == published
+        assert index_rows("SELECT current_version FROM jobs WHERE id=%s", other["id"]) == [
+            {"current_version": other["current_version"]},
+        ]
+        ingest.reset_mock()
+        # Make old board snapshots unavailable before changing a display-only preference.
+        with store.db(control=True) as conn:
+            conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}',%s)
+                            WHERE input->'posting' ? 'index_board_version'""", (Jsonb("0" * 64),))
+        profile["criteria"]["pay_period"] = "monthly"
+        run()
         ingest.assert_not_called()
     assert index_rows("SELECT ranked FROM jobs WHERE id=%s", job_id) == [{"ranked": True}]
-    with store.db(control=True) as conn:  # An old assessment naming a version the index dropped is never reused.
-        conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{posting,index_board_version}',%s)
-                        WHERE input->'posting' ? 'index_board_version'""", (Jsonb("0" * 64),))
-    profile["criteria"]["pay_period"] = "monthly"
-    run()
     assert index_rows("SELECT count(*) AS n FROM assessments") == [{"n": 3}]
     assert title_batches == [["Engineer 2", "Engineer 3"]]
 
