@@ -326,26 +326,47 @@ worker.main()
             assert conn.execute("SELECT state FROM run_steps WHERE run_id=%s", (run_id,)).fetchone()["state"] == "error"
 
 
-def test_interrupted_final_assessment_is_claimable_without_losing_its_retry(workspace_database, profile):
+@pytest.mark.parametrize("mode", ["ordinary", "final", "replay"])
+def test_interrupted_assessment_is_claimable_without_losing_its_retry(workspace_database, profile, mode):
+    replay = mode == "replay"
+    prior = 0 if mode == "ordinary" else screening_runs.MAX_ATTEMPTS - 1
     with store.db() as conn:
-        run_id = workspace_store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "rescreen" if replay else "search")
         assert version_posting(conn, POSTING, profile, run_id)
         record_presence(conn, [job_store.posting_id(POSTING)])
-        screening_runs.settle_run(conn, run_id, collected=True)
-        conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
+        conn.execute("UPDATE assessments SET attempts=%s,recheck=%s", (prior, replay))
+        if not replay:
+            screening_runs.settle_run(conn, run_id, collected=True)
     with store.db(control=True) as conn:
-        original, = screening_runs.claim_assessments(conn, uuid4(), screening_runs.CONCURRENT_ASSESSMENTS)
+        if replay:
+            run = screening_runs.claim_run(conn, uuid4())
+        else:
+            original, = screening_runs.claim_assessments(conn, uuid4())
+    if replay:
+        with store.db() as conn:
+            original, = screening_runs.claim_replays(conn, run, set(), 1)
+
+    started = []
 
     def interrupt(_, *, context):
+        with store.db() as conn:
+            started.append((context.final, conn.execute("SELECT attempts FROM assessments").fetchone()["attempts"]))
         stop_work()
         raise TimeoutError("Provider response arrived as the worker stopped")
 
     with store.stop_worker_work_on_exit() as stop_work:
-        worker.assess(original, SimpleNamespace(invoke=interrupt))
+        worker.assess(original, SimpleNamespace(invoke=interrupt), replay=replay)
+    assert started == [(mode == "final", prior if replay else prior + 1)]
+    with store.db() as conn:
+        assert conn.execute("SELECT state,attempts,claim_id FROM assessments").fetchone() == {
+            "state": "queued", "attempts": prior, "claim_id": None,
+        }
+        if replay:
+            screening_runs.settle_run(conn, run_id, collected=True)
     with store.db(control=True) as conn:
-        replacement, = screening_runs.claim_assessments(conn, uuid4(), screening_runs.CONCURRENT_ASSESSMENTS)
+        replacement, = screening_runs.claim_assessments(conn, uuid4())
         assert replacement["claim_id"] != original["claim_id"]
-        assert replacement["attempt"] == original["attempt"] == screening_runs.MAX_ATTEMPTS
+        assert replacement["attempt"] == prior + 1
 
 
 def test_worker_shares_employer_pages_across_workspaces(workspace_database, monkeypatch, exa_transport):
@@ -451,6 +472,8 @@ def test_a_recovered_assessment_cannot_write_or_start_research(workspace_databas
         assert not conn.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone()
         screening_runs.finish_assessment(conn, original, {"outcome": "excluded"})
         screening_runs.finish_assessment(conn, original, TimeoutError("stale"))
+        assert not screening_runs.start_final_attempt(conn, original)
+        screening_runs.requeue_claimed_assessment(conn, original)
         assert conn.execute("SELECT state,attempts,result,error FROM assessments").fetchone() == {
             "state": "running", "attempts": 2, "result": None, "error": None,
         }
