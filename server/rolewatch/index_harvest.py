@@ -7,8 +7,8 @@ import io
 import json
 import traceback
 import zlib
-from collections import Counter, defaultdict
-from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
+from collections import Counter, defaultdict, deque
+from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from datetime import UTC, datetime
 from time import monotonic, sleep
@@ -248,6 +248,30 @@ def harvest(crawl):
     return counts
 
 
+def _validation_pass(pending, pools):
+    """Read each kind at its own pace, holding at most one future per worker."""
+    reads = {}
+
+    def submit(kind, board):
+        reads[pools[kind].submit(copy_context().run, _read_outcome, board)] = board
+
+    check_worker_stopping()
+    for kind, waiting in pending.items():
+        workers = SITE_VALIDATION_CONCURRENCY if kind == "jsonld" else VALIDATION_CONCURRENCY
+        if kind not in pools:
+            pools[kind] = ThreadPoolExecutor(max_workers=workers)
+        for _ in range(min(len(waiting), workers)):
+            submit(kind, waiting.popleft())
+    while reads:
+        for read in wait(reads, return_when=FIRST_COMPLETED).done:
+            check_worker_stopping()
+            board, outcome = reads.pop(read), read.result()
+            kind = board["kind"]
+            if pending[kind]:
+                submit(kind, pending[kind].popleft())
+            yield board, outcome
+
+
 def register_boards(label, boards, listed, origin):
     """Validate and register the named sources. Return counts and boards whose reads can be retried.
 
@@ -263,7 +287,8 @@ def register_boards(label, boards, listed, origin):
         with db(control=True) as conn:
             counts["new"] += len(index_sources.record_harvested_board(conn, label, board, outcome, origin))
 
-    pending, retryable = [], [board for board in boards.values() if decided.get(board["url"]) == "failed"]
+    pending = defaultdict(deque)
+    retryable = [board for board in boards.values() if decided.get(board["url"]) == "failed"]
     for board in boards.values():
         counts = report[board["kind"]]
         counts["candidates"] += 1
@@ -279,34 +304,26 @@ def register_boards(label, boards, listed, origin):
             record(board, "validated")
         else:
             board["site_aggregator"] = publishers.get(host_of(board["url"]))
-            pending.append(board)
-    event("index_harvest_validating", crawl=label, candidates=len(boards), reads=len(pending))
+            pending[board["kind"]].append(board)
+    event("index_harvest_validating", crawl=label, candidates=len(boards), reads=sum(map(len, pending.values())))
     # Most kinds share one API host. Separate pools keep a slow host from holding every thread.
     pools = {}
     # Pool threads copy both as they start a read. A stopped read is never recorded, so the next run reads it.
     slots = source_http.request_slot.set(_validation_slots)
     stop = source_http.stop_reads.set(worker_stopping)
 
-    def pool(kind):
-        if kind not in pools:
-            workers = SITE_VALIDATION_CONCURRENCY if kind == "jsonld" else VALIDATION_CONCURRENCY
-            pools[kind] = ThreadPoolExecutor(max_workers=workers)
-        return pools[kind]
-
     try:
         # A transient failure is read once more after the others, since a Web Data Commons release is harvested once.
         for attempt in (1, 2):
-            reads = {pool(board["kind"]).submit(copy_context().run, _read_outcome, board): board for board in pending}
-            pending = []
-            for read in as_completed(reads):
-                check_worker_stopping()
-                board, outcome = reads.pop(read), read.result()
+            retry = defaultdict(deque)
+            for board, outcome in _validation_pass(pending, pools):
                 if outcome == "failed":
                     if attempt == 1:
-                        pending.append(board)
+                        retry[board["kind"]].append(board)
                         continue
                     retryable.append(board)
                 record(board, outcome)
+            pending = retry
     finally:
         for executor in pools.values():
             executor.shutdown(wait=False, cancel_futures=True)

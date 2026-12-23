@@ -893,8 +893,8 @@ def workday_url_place(url, country=None):
 
 def workday_(raw, url=None):
     if "jobPostingInfo" not in raw and "place_labels" in raw:
-        # Workspace jobs saved before the adapter kept Workday's payload hold only its labels and workplace (1,238 in
-        # December 2026; every index version keeps the payload). Drop this branch when no such job is screened.
+        # Screening replay reads labels from older workspace jobs whose assessments name no index version.
+        # Remove this fallback once supported replays, including from backups, recover equivalent location facts.
         return labels(raw)
     info = lambda: child(raw, "jobPostingInfo")
 

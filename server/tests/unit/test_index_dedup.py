@@ -232,7 +232,7 @@ def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkey
 
 def test_dedup_alerts_only_when_passes_keep_failing(monkeypatch, capsys):
     """One failed call waits for the next pass. Failures pass after pass, whatever part fails, send the urgent alert."""
-    def run(result, behind=0):
+    def run(result, behind=0, alert="index_dedup_stalled"):
         def passed(_check):
             if isinstance(result, Exception):
                 raise result
@@ -240,12 +240,13 @@ def test_dedup_alerts_only_when_passes_keep_failing(monkeypatch, capsys):
         monkeypatch.setattr(index_dedup, "dedup_new_openings", passed)
         with contextlib.suppress(OSError):
             index_dedup.dedup_tick()
-        return "index_dedup_stalled" in capsys.readouterr().out
+        return alert in capsys.readouterr().out
 
     monkeypatch.setattr(index_dedup, "_failing_passes", 0)
     assert [run(result) for result in (1, 1, 0, 1, OSError("connection lost"), 1, 1, 0)] == [
         False, False, False, False, False, True, True, False]
-    # So does falling behind pass after pass.
+    # So does falling behind pass after pass. Every alert has the same reason, since each new one sends another email.
     monkeypatch.setattr(index_dedup, "DEDUP_BEHIND_PASSES", 2)
-    assert [run(0, behind) for behind in (1, 0, 1, 1)] == [False, False, False, True]
+    assert [run(0, behind, "2 passes in a row ran out of time") for behind in (1, 0, 1, 1, 1)] == [
+        False, False, False, True, True]
     assert "index_dedup_stalled" in stops.URGENT and "index_dedup_failed" not in stops.URGENT

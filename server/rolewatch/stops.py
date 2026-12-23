@@ -34,7 +34,7 @@ STOPS = {
     "index_crawl_failed": "The index crawl failed",
     "index_harvest_failed": "Source harvesting failed",
     "index_facts_failed": "Index description reads failed",
-    "index_location_keys_failed": "Location keys stopped updating, so matching ranks postings without the location filter",
+    "index_location_keys_failed": "Location keys could not catch up. Saved keys can still filter openings",
     "index_match_cut": "A search's ranking reached its time limit and screened fewer candidates",
     "index_embedding_failed": "Index embedding failed",
     "index_dedup_failed": "Index deduplication failed on an opening or a pass, which a later pass retries",

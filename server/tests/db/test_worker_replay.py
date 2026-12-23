@@ -158,9 +158,10 @@ def collect(_source):
     return []
 
 def send(email, _locale):
-    # A separate connection can lock the account while the provider call is in flight.
+    # A separate connection can lock the account while the provider call is in flight, once the runs beside it save.
     with store.db(control=True) as conn:
-        conn.execute('SELECT id FROM rolewatch_control.workspaces WHERE email=%s FOR UPDATE NOWAIT',(email,))
+        conn.execute("SET LOCAL lock_timeout='5s'")
+        conn.execute('SELECT id FROM rolewatch_control.workspaces WHERE email=%s FOR UPDATE',(email,))
         conn.execute('INSERT INTO deliveries VALUES (%s)', (email,))
     sleep(0.3)
     return True
@@ -326,26 +327,47 @@ worker.main()
             assert conn.execute("SELECT state FROM run_steps WHERE run_id=%s", (run_id,)).fetchone()["state"] == "error"
 
 
-def test_interrupted_final_assessment_is_claimable_without_losing_its_retry(workspace_database, profile):
+@pytest.mark.parametrize("mode", ["ordinary", "final", "replay"])
+def test_interrupted_assessment_is_claimable_without_losing_its_retry(workspace_database, profile, mode):
+    replay = mode == "replay"
+    prior = 0 if mode == "ordinary" else screening_runs.MAX_ATTEMPTS - 1
     with store.db() as conn:
-        run_id = workspace_store.enqueue_run(conn, "search")
+        run_id = workspace_store.enqueue_run(conn, "rescreen" if replay else "search")
         assert version_posting(conn, POSTING, profile, run_id)
         record_presence(conn, [job_store.posting_id(POSTING)])
-        screening_runs.settle_run(conn, run_id, collected=True)
-        conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
+        conn.execute("UPDATE assessments SET attempts=%s,recheck=%s", (prior, replay))
+        if not replay:
+            screening_runs.settle_run(conn, run_id, collected=True)
     with store.db(control=True) as conn:
-        original, = screening_runs.claim_assessments(conn, uuid4(), screening_runs.CONCURRENT_ASSESSMENTS)
+        if replay:
+            run = screening_runs.claim_run(conn, uuid4())
+        else:
+            original, = screening_runs.claim_assessments(conn, uuid4())
+    if replay:
+        with store.db() as conn:
+            original, = screening_runs.claim_replays(conn, run, set(), 1)
+
+    started = []
 
     def interrupt(_, *, context):
+        with store.db() as conn:
+            started.append((context.final, conn.execute("SELECT attempts FROM assessments").fetchone()["attempts"]))
         stop_work()
         raise TimeoutError("Provider response arrived as the worker stopped")
 
     with store.stop_worker_work_on_exit() as stop_work:
-        worker.assess(original, SimpleNamespace(invoke=interrupt))
+        worker.assess(original, SimpleNamespace(invoke=interrupt), replay=replay)
+    assert started == [(mode == "final", prior if replay else prior + 1)]
+    with store.db() as conn:
+        assert conn.execute("SELECT state,attempts,claim_id FROM assessments").fetchone() == {
+            "state": "queued", "attempts": prior, "claim_id": None,
+        }
+        if replay:
+            screening_runs.settle_run(conn, run_id, collected=True)
     with store.db(control=True) as conn:
-        replacement, = screening_runs.claim_assessments(conn, uuid4(), screening_runs.CONCURRENT_ASSESSMENTS)
+        replacement, = screening_runs.claim_assessments(conn, uuid4())
         assert replacement["claim_id"] != original["claim_id"]
-        assert replacement["attempt"] == original["attempt"] == screening_runs.MAX_ATTEMPTS
+        assert replacement["attempt"] == prior + 1
 
 
 def test_worker_shares_employer_pages_across_workspaces(workspace_database, monkeypatch, exa_transport):
@@ -451,6 +473,8 @@ def test_a_recovered_assessment_cannot_write_or_start_research(workspace_databas
         assert not conn.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone()
         screening_runs.finish_assessment(conn, original, {"outcome": "excluded"})
         screening_runs.finish_assessment(conn, original, TimeoutError("stale"))
+        assert not screening_runs.start_final_attempt(conn, original)
+        screening_runs.requeue_claimed_assessment(conn, original)
         assert conn.execute("SELECT state,attempts,result,error FROM assessments").fetchone() == {
             "state": "running", "attempts": 2, "result": None, "error": None,
         }
@@ -860,7 +884,8 @@ def test_a_policy_change_redecides_from_saved_answers_and_queues_only_jobs_needi
             reread_posting = job_store.screening_posting(list_in_index(conn, postings["reread"])[0])
         with store.db(control=True) as conn:
             conn.execute("DELETE FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
-                         (digests((step,))[step], description_facts.read_key(reread_posting, step)))
+                         (bytes.fromhex(digests((step,))[step]),
+                          bytes.fromhex(description_facts.read_key(reread_posting, step))))
         with store.db() as conn:
             conn.execute("""UPDATE jobs SET posting=posting||'{"company":"Fixture Labs"}' WHERE id=%s""", (ids["saved"],))
         calls.clear()
@@ -1033,7 +1058,7 @@ def test_a_replaced_check_drops_its_input_until_it_is_requeued(workspace_databas
         cancel_search(cancel_after)
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
-            opening = conn.execute("SELECT id,current_version FROM rolewatch_index.openings").fetchone()
+            opening = conn.execute("SELECT id,current_version_id FROM rolewatch_index.openings").fetchone()
             posting = index_work.match_postings(conn, [tuple(opening.values())])[0]["posting"]
             conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
                          (old["version"], old["job_id"]))
