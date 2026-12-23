@@ -17,6 +17,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
+from itertools import batched
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -171,18 +172,14 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
         sources = _sources(conn, boards)
         saved_groups = conn.execute("SELECT saved_groups FROM rolewatch_index.feed_files WHERE id=%s",
                                     (file_id,)).fetchone()["saved_groups"] if file_id else 0
-    totals = defaultdict(int)
+    totals = Counter()
 
     def save(sites):
-        counts = defaultdict(int)
+        counts = Counter()
         for source, rows in sites.values():
-            batch = list(rows.values())
-            for start in range(0, len(batch), BATCH):
-                part = batch[start:start + BATCH]
-                saved = index_store.save_feed_rows(source, [posting for posting, _ in part],
-                                                   {posting["key"]: seen for posting, seen in part})
-                for field, count in saved.items():
-                    counts[field] += count
+            for part in batched(rows.values(), BATCH):
+                counts.update(index_store.save_feed_rows(source, [posting for posting, _ in part],
+                                                         {posting["key"]: seen for posting, seen in part}))
         return counts
 
     with ThreadPoolExecutor(max_workers=INDEX_WRITERS) as writers:
@@ -206,8 +203,7 @@ def import_file(path, *, dry_run=False, file_id=None):  # noqa: C901
             # A tenant's sites share its requisitions, so one writer saves them in turn. Writers on different tenants
             # never lock the same openings.
             for counts in writers.map(lambda sites: copy_context().run(save, sites), by_tenant.values()):
-                for field, count in counts.items():
-                    totals[field] += count
+                totals.update(counts)
             if file_id:
                 with db(control=True) as conn:
                     # Progress never goes back, should an import still running past its lease's takeover save late.
