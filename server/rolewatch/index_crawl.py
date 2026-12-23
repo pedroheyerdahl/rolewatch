@@ -24,7 +24,7 @@ from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
 # How often a run's reads recheck that the run still holds its claim. Workday reads can wait minutes for a resting lane.
 CLAIM_CHECK_SECONDS = 5
-# Sources read at once outside the platform and Workday lanes. Each of their hosts lists only a few sources.
+# Known sources read at once outside the platform and Workday lanes. Each of their hosts lists only a few sources.
 CRAWL_CONCURRENCY = 32
 # Sources never read in full, read at once in a lane of their own. A first read fetches every job page of a site and
 # takes an hour or more where a reread takes seconds, so a batch of new sites would hold up every known one.
