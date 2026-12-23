@@ -4,7 +4,8 @@
     python -m rolewatch.index_retention --apply   # remove it
 
 The worker runs it daily and saves each run's counts as a scorecard. It removes only when
-ROLEWATCH_INDEX_RETENTION=on; until then each daily run is a dry run.
+ROLEWATCH_INDEX_RETENTION=on; until then each daily run is a dry run. The two steps that look through a whole table
+for rows nothing uses, embeddings and texts, run weekly.
 
 Steps, by how long an opening has been closed:
 - any time: search embeddings no open opening's current posting uses (matching reads only open openings), and saved
@@ -32,6 +33,7 @@ SAMPLE = "retention"
 # The location benchmark's committed labels. Its panel is rebuilt from the postings they name, so those stay.
 LABELS = Path(__file__).with_name("location_bench_labels.json")
 RUN_INTERVAL = timedelta(days=1)
+SWEEP_INTERVAL = timedelta(days=7)
 EXCERPT_DAYS = 14
 RECORD_DAYS = index_dedup.DEDUP_CLOSED_DAYS
 DELETE_DAYS = 90
@@ -288,9 +290,10 @@ def _drop_texts(conn, apply, totals, _bench):
         row = conn.execute(f"""
             WITH batch AS (SELECT digest FROM rolewatch_index.texts WHERE digest>%(after)s ORDER BY digest
                            LIMIT {TEXT_BATCH}),
-            unused AS (SELECT t.digest,pg_column_size(t.body) AS bytes FROM batch b
-                       JOIN rolewatch_index.texts t USING (digest)
-                       WHERE NOT {NAMED})
+            -- The index alone finds the unnamed ones, so only their texts are read from disk.
+            unnamed AS MATERIALIZED (SELECT t.digest FROM batch t WHERE NOT {NAMED}),
+            unused AS (SELECT digest,pg_column_size(t.body) AS bytes FROM unnamed
+                       JOIN rolewatch_index.texts t USING (digest))
             SELECT (SELECT digest FROM batch ORDER BY digest DESC LIMIT 1) AS last,count(*) AS rows,coalesce(sum(bytes),0) AS bytes,
                    array_agg(digest) AS digests
             FROM unused""", {"after": after}).fetchone()
@@ -312,6 +315,9 @@ def _drop_texts(conn, apply, totals, _bench):
 
 
 STEPS = (_drop_embeddings, _drop_retired_reads, _trim_excerpts, _trim_records, _delete_openings, _drop_texts)
+# Each looks through a whole table of over two million rows for the few nothing uses. The host bills what the database
+# reads as memory, which a daily run raised by 11 GB for most of an hour, so they run weekly.
+SWEEPS = (_drop_embeddings, _drop_texts)
 
 
 def _saved_facts_storage(conn):
@@ -333,8 +339,8 @@ def _saved_facts_storage(conn):
         """).fetchone()
 
 
-def trim(check_stopping, *, apply):
-    """Run every step, committing each batch, so locks stay short and a stopping worker loses one batch. Returns each
+def trim(check_stopping, *, apply, steps=STEPS):
+    """Run the steps, committing each batch, so locks stay short and a stopping worker loses one batch. Returns each
     step's rows and bytes, removed or, in a dry run, due, and the observed saved-facts cache size."""
     bench = bench_digests()
     totals = {}
@@ -344,7 +350,7 @@ def trim(check_stopping, *, apply):
         try:
             _pin(conn)
             conn.commit()
-            for step in STEPS:
+            for step in steps:
                 for _ in step(conn, apply, totals, bench):
                     conn.commit()
                     check_stopping()
@@ -358,13 +364,19 @@ def trim(check_stopping, *, apply):
 
 
 def retention_tick():
-    """Run retention when the last completed run is a day old. The worker retries a failed run the next hour."""
+    """Run retention when the last completed run is a day old, with the sweeps when the last ones are a week
+    old. The worker retries a failed run the next hour."""
     with db(control=True) as conn:
         last = discovery_store.last_coverage_scorecard(conn, SAMPLE)
     if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
         return
+    with db(control=True) as conn:
+        swept = conn.execute("""SELECT FROM rolewatch_index.coverage_scorecards
+                                WHERE sample=%s AND scorecard->'steps' ? 'texts' AND created_at>%s LIMIT 1""",
+                             (SAMPLE, datetime.now(UTC) - SWEEP_INTERVAL)).fetchone() is not None
     employer.expire_pages()
-    card = trim(store.check_worker_stopping, apply=enabled())
+    card = trim(store.check_worker_stopping, apply=enabled(),
+                steps=[step for step in STEPS if not (swept and step in SWEEPS)])
     with db(control=True) as conn:
         discovery_store.save_coverage_scorecard(conn, SAMPLE, card)
     event("index_retention_saved", applied=card["applied"], seconds=card["seconds"], **{

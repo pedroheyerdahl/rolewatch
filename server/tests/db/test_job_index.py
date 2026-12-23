@@ -210,6 +210,14 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert card["scorecard"]["applied"] is False
     storage = card["scorecard"]["saved_facts_storage"]
     assert 0 < storage["estimated_live_tuple_bytes"] < storage["table_bytes"] < storage["total_bytes"]
+    # The sweeps through whole tables wait for a week after the last ones, however often the daily steps run.
+    for days, swept in ((6, False), (8, True)):
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_index.coverage_scorecards SET created_at=created_at-make_interval(days=>%s)", (days,))
+        index_retention.retention_tick()
+        card = index_rows("SELECT scorecard FROM rolewatch_index.coverage_scorecards ORDER BY created_at DESC LIMIT 1")[0]
+        assert ({"embeddings", "texts"} <= card["scorecard"]["steps"].keys()) is swept
+        assert "versions" in card["scorecard"]["steps"]
 
     # A crawl or a merge that holds an opening may be pointing it at an old version, so retention leaves it for later.
     with store.db(control=True) as conn:
