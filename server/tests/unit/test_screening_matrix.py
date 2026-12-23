@@ -248,20 +248,30 @@ POSTINGS = {
 }
 
 
-@pytest.mark.parametrize("board,text,option,scope", [
-    ("Remote", "Fully remote within the US (salary $100,000 per year).", remote("Fully remote within the US", "US"),
-     "unknown"),
+@pytest.mark.parametrize("board,raw,text,option,scope", [
+    ("greenhouse", label("Remote"), "Fully remote within the US (salary $100,000 per year).",
+     remote("Fully remote within the US", "US"), "unknown"),
     # A read that failed to verify voids the board's exclusion, and the job is held out unread, never shown.
-    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Fully remote within Brazil.", "BR"), "unread"),
+    ("greenhouse", label("Onsite - Austin, TX"), "Remote within Brazil.",
+     remote("Fully remote within Brazil.", "BR"), "unread"),
     # A remote option whose area failed to verify is an uncertain option that fits, so the job stays shown.
-    ("Onsite - Austin, TX", "Remote within Brazil.", remote("Remote", "BR") | {"area_quote": "Only in Brazil"},
-     "unknown"),
+    ("greenhouse", label("Onsite - Austin, TX"), "Remote within Brazil.",
+     remote("Remote", "BR") | {"area_quote": "Only in Brazil"}, "unknown"),
+    pytest.param("teamtailor", {"jobPosting": {
+        "jobLocationType": "TELECOMMUTE",
+        "jobLocation": {"address": {"addressLocality": "Austin", "addressRegion": "Latin America",
+                                    "addressCountry": "US"}},
+    }}, "Type: Remote", remote("TELECOMMUTE\nAustin\nLatin America\nUS", "latin america"), "unknown",
+                 id="office-address-does-not-confirm-remote-hiring"),
 ])
-def test_uncertain_or_failed_location_evidence_cannot_exclude_at_either_filter(board, text, option, scope):
-    result, card, board_read, description, *_ = run("greenhouse", label(board), text, [option], "BR", ["remote"])
+def test_unconfirmed_location_evidence_leaves_the_posting_at_both_filters(board, raw, text, option, scope):
+    result, card, board_read, description, *_ = run(board, raw, text, [option], "BR", ["remote"])
     assert result.outcome == "continue" and card["location_scope"] == scope
     facts = index_match.index_facts(board_read, description, PostingFacts())
-    assert graph.check(facts, Settings(residence="BR", work_arrangements=["remote"])).outcome == "continue"
+    kept, confirmed = index_match.location_keys(facts)
+    search = set(index_match.search_keys(Settings(residence="BR", work_arrangements=["remote"])))
+    assert kept is None or search.intersection(kept)
+    assert search.isdisjoint(confirmed)
 
 
 @pytest.mark.parametrize("name", POSTINGS)

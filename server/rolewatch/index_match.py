@@ -18,7 +18,7 @@ from .content_hash import code_revision, digest
 from .criteria import stage_brief
 from .eligibility import check, location_keys, search_keys
 from .index_version import READER_FILES, embedding_input, posting_text as opening_text
-from .posting_facts import Fact, merge, with_location_read
+from .posting_facts import Fact, merge
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check, daily_budget, invoke_embedding, provider_observer
 from .store import bind_workspace, connect, current_conninfo, current_workspace_id, db, saved_reply, save_reply
 from .telemetry import event, failure_reason
@@ -51,7 +51,7 @@ class RankingCut(Exception):
 def location_keys_revision():
     """What the keys are computed with: the rules, the reader helpers they call on worksite labels, and the steps whose
     saved reads they hold. A change recomputes every open opening's keys and saves the ones that differ."""
-    return digest([code_revision("eligibility.py", "utc_offsets.json", *READER_FILES), *fact_steps()])
+    return digest([code_revision("eligibility.py", "description_facts.py", "utc_offsets.json", *READER_FILES), *fact_steps()])
 
 
 # After a rules change the keys saved before it stay in use until the scans recompute them. The check on ranked pages
@@ -412,7 +412,7 @@ def index_facts(board, location, detail):
               if facts is None for field in description_facts.STEP_FIELDS[step]}
     if unread:
         board = board.model_copy(update=unread)
-    return merge(with_location_read(board, location), *(facts for facts in (location, detail) if facts is not None))
+    return merge(*(facts for facts in (*description_facts.location_sources(board, location), detail) if facts is not None))
 
 
 def location_key_rows(conn, opening_ids):

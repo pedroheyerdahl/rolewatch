@@ -8,7 +8,6 @@
  "screening_incidents": {
   "rule-pay-below-minimum-for-all-markets": "Expected excluded on salary_minimum; the replay keeps it visible. Owner: screening.",
   "rule-residence-time-zone-overlap-only": "Expected a residence unknown (no_reader); the replay flags none. Owner: screening.",
-  "rule-residence-separate-residency-line-office-only": "Expected a residence unknown (unstated); the replay flags none. Owner: screening.",
   "rule-residency-question-asks-country": "Expected a residence unknown (no_reader); the replay flags none. Owner: screening."
  }
 }

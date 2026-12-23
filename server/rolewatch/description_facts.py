@@ -404,9 +404,30 @@ def location_silent(posting):
     return True
 
 
+def location_sources(board: PostingFacts, read: PostingFacts | None) -> tuple[PostingFacts, PostingFacts | None]:
+    """Validate a location read before letting it replace the structured board options."""
+    if read is None or not read.work_options.claims:
+        return board, read
+    options = read.work_options
+    # A structured postal address that did not place a remote offer cannot establish a hiring area on its own.
+    # Keep the board's remote option and accept a separately cited invitation in the description.
+    addresses = {claim.quote for claim in board.work_options.claims
+                 if claim.value.mode == "remote" and claim.value.worksites
+                 and not (claim.value.hiring_area or claim.value.worksite_countries)
+                 and "jobPosting.jobLocation" in claim.ref and ".address" in claim.ref}
+    if addresses:
+        claims = [claim for claim in options.claims
+                  if not (claim.source == "board_field" and claim.quote in addresses
+                          and claim.value.mode == "remote" and claim.value.hiring_area)]
+        if len(claims) != len(options.claims):
+            options = options.model_copy(update={"claims": claims})
+            read = read.model_copy(update={"work_options": options})
+    return posting_facts.with_location_read(board, read), read
+
+
 def open_remote_hiring_area(board: PostingFacts, location: PostingFacts | None) -> bool:
     """A reader that only repeats the remote mode leaves its hiring area unresolved."""
-    sources = (posting_facts.with_location_read(board, location), location)
+    sources = location_sources(board, location)
     remote = [claim.value for source in sources if source is not None
               for claim in source.work_options.claims if claim.value.mode == "remote"]
     return bool(remote) and not any(option.hiring_area for option in remote)
