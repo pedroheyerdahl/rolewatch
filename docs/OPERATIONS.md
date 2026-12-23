@@ -601,7 +601,8 @@ pg_restore --data-only --schema=rolewatch_index --table=embeddings --exit-on-err
 psql "$DATABASE_URL" -c "DELETE FROM rolewatch_index.opening_work_revisions WHERE job='embeddings'"
 ```
 
-A Sunday archive from before migration 96 holds the digests as text. Convert them before the `DELETE`:
+A Sunday archive from before migration 96 holds the digests as text. In a database restored at 96 or later, convert
+them before the `DELETE` (in an older one, the migration does):
 `UPDATE rolewatch_index.embeddings SET text_digest=decode(convert_from(text_digest,'UTF8'),'hex') WHERE length(text_digest)=64`.
 
 The pass buys only the embeddings added since Sunday, under $4 for the busiest week of December 2026 after the

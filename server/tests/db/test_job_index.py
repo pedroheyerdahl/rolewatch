@@ -179,6 +179,10 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     storage = card["scorecard"]["saved_facts_storage"]
     assert 0 < storage["estimated_live_tuple_bytes"] < storage["table_bytes"] < storage["total_bytes"]
 
+    # A crawl or a merge that holds an opening may be pointing it at an old version, so retention leaves it for later.
+    with store.db(control=True) as conn:
+        conn.execute("SELECT FROM rolewatch_index.openings WHERE id=%s FOR UPDATE", (ids["Engineer 2"],))
+        assert index_retention.trim(lambda: None, apply=False)["steps"]["versions"]["rows"] == 0
     applied = index_retention.trim(lambda: None, apply=True)
     assert applied["steps"]["openings"]["rows"] == 1
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.dedup_decisions") == [{"n": 0}]

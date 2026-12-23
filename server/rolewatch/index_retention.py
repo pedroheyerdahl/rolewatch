@@ -76,13 +76,16 @@ def _pin(conn):
 def _closed_roots(conn, days, after, until=None):
     """The next batch of unpinned openings closed at least `days` ago and, with `until`, less than `until` days ago,
     by ID after `after`. Each opening is in one step's range, so the dry run's counts add up and no step trims what
-    a later one removes anyway."""
+    a later one removes anyway.
+
+    They stay locked until the batch commits: crawls and merges lock an opening before they save, reuse or move its
+    versions, so none can point at one the batch deletes. An opening one of them holds waits for the next run."""
     return [row["id"] for row in conn.execute("""
         SELECT o.id FROM rolewatch_index.openings o
         WHERE o.state='closed' AND o.closed_at<now()-make_interval(days=>%(days)s) AND o.id>%(after)s
           AND (%(until)s::int IS NULL OR o.closed_at>=now()-make_interval(days=>%(until)s))
           AND NOT EXISTS (SELECT FROM retention_pinned p WHERE p.id=o.id)
-        ORDER BY o.id LIMIT %(batch)s""", {"days": days, "until": until, "after": after, "batch": BATCH})]
+        ORDER BY o.id LIMIT %(batch)s FOR UPDATE OF o SKIP LOCKED""", {"days": days, "until": until, "after": after, "batch": BATCH})]
 
 
 def _add(totals, step, row):
