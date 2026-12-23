@@ -97,7 +97,7 @@ def live_run(run):
     due = [row["posting"]["title"] for row in candidates if row["id"] not in reusable]
     triage = _triage(due, triage_brief)
     skipped = triage.skipped if triage else set()
-    refs = [(row["id"], row["version"]) for row in candidates]
+    refs = [(row["id"], row["version_id"]) for row in candidates]
     saved = 0
     # Each batch holds only its own openings, so crawls and other accounts' searches wait seconds, not the whole save.
     for batch_refs in batched(refs, SAVE_BATCH_SIZE):

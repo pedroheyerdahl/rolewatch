@@ -73,19 +73,19 @@ def test_earlier_reads_carry_to_the_current_digest_once_and_a_newer_save_stays(d
     step = description_facts.STEP
     monkeypatch.setitem(read_reuse.KEPT, step, (read_reuse.Kept("f" * 64),))
     current = digests([step])[step]
-    store.save_posting_facts("f" * 64, "k" * 64, facts())
-    store.save_posting_facts("9" * 64, "n" * 64, facts())
+    store.save_posting_facts("f" * 64, "d" * 64, facts())
+    store.save_posting_facts("9" * 64, "e" * 64, facts())
     posting = {"title": "A", "description": "Remote role, candidates in Brazil."}
-    postings = {"k" * 64: posting, "n" * 64: posting}
+    postings = {"d" * 64: posting, "e" * 64: posting}
     # A digest that KEPT doesn't name never carries.
     with store.db(control=True) as conn:
-        assert read_reuse.carry(conn, step, postings) == {"k" * 64: facts()}
-    assert store.saved_posting_facts(current, "k" * 64) == facts()
+        assert read_reuse.carry(conn, step, postings) == {"d" * 64: facts()}
+    assert store.saved_posting_facts(current, "d" * 64) == facts()
     # A newer save is kept over a later carry.
     with store.db(control=True) as conn:
-        store.save_posting_facts(current, "k" * 64, facts("Globex"), conn=conn)
-    assert read_reuse.carry_posting(step, "k" * 64, posting) == facts()
-    assert store.saved_posting_facts(current, "k" * 64) == facts("Globex")
+        store.save_posting_facts(current, "d" * 64, facts("Globex"), conn=conn)
+    assert read_reuse.carry_posting(step, "d" * 64, posting) == facts()
+    assert store.saved_posting_facts(current, "d" * 64) == facts("Globex")
 
 
 @pytest.mark.parametrize("legacy_row", [False, True])
@@ -98,7 +98,7 @@ def test_concurrent_screening_shares_an_empty_read(disposable_database, monkeypa
         monkeypatch.setitem(read_reuse.KEPT, step, (read_reuse.Kept(earlier),))
         with store.db(control=True) as conn:
             conn.execute("INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts) VALUES (%s,%s,%s)",
-                         (earlier, READ, Jsonb(empty.model_dump(mode="json"))))
+                         (bytes.fromhex(earlier), bytes.fromhex(READ), Jsonb(empty.model_dump(mode="json"))))
 
     # Both screeners miss the current key before one acquires the real claim.
     both_missed = Barrier(2, timeout=10)
@@ -133,12 +133,13 @@ def test_carry_regrounds_a_legacy_reading_and_keeps_its_quote_span(disposable_da
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,reading_digest,reading)
                         VALUES (%s,%s,%s,%s,%s)""",
-                     (earlier, READ, Jsonb(PostingFacts().model_dump(mode="json")), reading_digest, Jsonb(kept)))
+                     (bytes.fromhex(earlier), bytes.fromhex(READ), Jsonb(PostingFacts().model_dump(mode="json")),
+                      bytes.fromhex(reading_digest), Jsonb(kept)))
     carried = read_reuse.carry_posting(step, READ, posting)
     claim, = carried.work_options.claims
     assert (claim.quote, claim.value.hiring_area) == (quote, ["BR"])
     assert store.saved_posting_facts(current, READ) == carried
     with store.db(control=True) as conn:
         row = conn.execute("""SELECT reading,reading_digest FROM rolewatch_index.saved_facts
-                              WHERE step_digest=%s AND read_digest=%s""", (current, READ)).fetchone()
-    assert row == {"reading": kept, "reading_digest": reading_digest}
+                              WHERE step_digest=%s AND read_digest=%s""", (bytes.fromhex(current), bytes.fromhex(READ))).fetchone()
+    assert row == {"reading": kept, "reading_digest": bytes.fromhex(reading_digest)}

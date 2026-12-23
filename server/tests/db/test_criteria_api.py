@@ -142,10 +142,10 @@ def test_cover_company_from_job(conn, api_client, supported_board):
     conn.execute("""
         WITH source AS (INSERT INTO rolewatch_index.sources (kind,url,employer,origin)
                         VALUES ('lever','https://api.lever.co/v0/postings/existing','Existing Inc.','discovery') RETURNING id),
-             opening AS (INSERT INTO rolewatch_index.openings (identity_keys,title,current_version,employer_key)
-                         VALUES ('{}','Engineer','v1','existing') RETURNING id)
-        INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version,last_seen,present)
-        SELECT source.id,'lever:existing:1',opening.id,'v1',now(),true FROM source, opening""")
+             opening AS (INSERT INTO rolewatch_index.openings (identity_keys,title,current_version_id,employer_key)
+                         VALUES ('{}','Engineer',0,'existing') RETURNING id)
+        INSERT INTO rolewatch_index.posting_presence (source_id,posting_key,opening_id,version_id,last_seen,present)
+        SELECT source.id,'lever:existing:1',opening.id,0,now(),true FROM source, opening""")
     conn.execute("SET LOCAL ROLE rolewatch_workspace")
     assert api_client.get("/api/companies").json()["cover"][0] == {**existing, "state": "covered", "open_jobs": 1}
 

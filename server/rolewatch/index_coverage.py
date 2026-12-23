@@ -8,7 +8,7 @@ from itertools import combinations
 from statistics import median
 
 from .text import text_key
-from . import discovery_store, job_search_apis, job_store, posting_facts, store
+from . import discovery_store, index_text, job_search_apis, job_store, posting_facts, store
 from .boards import ats_lead
 from .config import INDEX_WORKSPACE_ID, provider_call_limit
 from .content_hash import digest
@@ -93,13 +93,14 @@ def lookup_all(conn, refs, *, include_openings=False):
     if wanted:
         employers, titles = zip(*wanted)
         for row in conn.execute("""
-            SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting->>'location' AS location,w.e AS employer,w.t AS title
+            SELECT o.id,o.state,o.first_seen,o.closed_at,v.posting,w.e AS employer,w.t AS title
             FROM unnest(%s::text[],%s::text[]) AS w(e,t)
             JOIN rolewatch_index.openings o ON (o.employer_key,o.role_key)=(w.e,w.t)
-            JOIN rolewatch_index.posting_versions v ON v.opening_id=o.id AND v.version=o.current_version
+            JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
             WHERE o.state<>'merged' ORDER BY o.id
         """, (list(employers), list(titles))):
-            titled[row["employer"], row["title"]].append(row)
+            titled[row["employer"], row["title"]].append(
+                row | {"location": index_text.unpack(conn, row["posting"]).get("location")})
     results = []
     for ref, found in zip(refs, matches):
         if not found or ref.get("found_at"):

@@ -265,15 +265,13 @@ def _board_eligibility(conn, settings, positives):
     """Freeze the board-only eligibility check from the same snapshot as the opening texts and labels."""
     opening_ids, excluded_positives, excluded_by_rule = [], {}, Counter()
     with conn.cursor(name="index_match_board_facts") as cursor:
-        cursor.execute(f"""
-            SELECT o.id,{index_version.BOARD_FACTS_COLUMNS}
-            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v
-                ON (v.opening_id,v.version)=(o.id,o.current_version)
-            {index_version.BOARD_FACTS_JOIN}
+        cursor.execute("""
+            SELECT o.id,v.facts
+            FROM rolewatch_index.openings o JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
             WHERE o.state='open' ORDER BY o.id
         """)
         for row in cursor:
-            facts = PostingFacts.model_validate(index_version.board_facts_of(row))
+            facts = PostingFacts.model_validate(index_text.unpack(conn, row["facts"]))
             for rule in BOARD_ELIGIBILITY_RULES:
                 evidence, _ = rule(facts, settings)
                 if evidence:
@@ -303,9 +301,9 @@ def build(workspace, *, filtered=False):
         # Streamed and clipped a page at a time: whole descriptions of every open posting don't fit in memory.
         with conn.cursor("open_postings") as rows:
             rows.execute(f"""
-                SELECT o.id,jsonb_build_object('title',v.posting->'title') AS posting,vt.body AS description_body
+                SELECT o.id,v.posting,vt.body AS description_body
                 FROM rolewatch_index.openings o
-                JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
                 {index_text.TEXT_JOIN}
                 WHERE o.state='open' ORDER BY o.id""")
             for page in batched(rows, 1000):

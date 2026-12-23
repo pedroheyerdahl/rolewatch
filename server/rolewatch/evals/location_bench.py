@@ -17,11 +17,10 @@ from .recordings import private_path, write_json
 def build(conn, destination):
     labels = json.loads(LABELS.read_text(encoding="utf-8"))
     postings = {row["text_digest"]: row["posting"] for row in index_text.describe(conn, conn.execute(f"""
-        SELECT DISTINCT ON (text_digest) v.read_digest AS text_digest,
-               jsonb_build_object('title', v.posting->'title') AS posting, vt.body AS description_body
+        SELECT DISTINCT ON (v.read_digest) encode(v.read_digest,'hex') AS text_digest,v.posting,vt.body AS description_body
         FROM rolewatch_index.posting_versions v {index_text.TEXT_JOIN}
-        WHERE v.read_digest=ANY(%s) ORDER BY text_digest, v.opening_id""",
-        ([case["text_digest"] for case in labels["cases"]],)))}
+        WHERE v.read_digest=ANY(%s) ORDER BY v.read_digest, v.opening_id""",
+        ([bytes.fromhex(case["text_digest"]) for case in labels["cases"]],)))}
     cases = []
     for case in labels["cases"]:
         posting = postings.get(case["text_digest"])

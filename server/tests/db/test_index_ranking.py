@@ -45,7 +45,7 @@ def test_preview_reserves_screening_slots_for_focus_without_duplicate_openings(b
             INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
             SELECT v.embedding_key,%s,CASE WHEN o.id <= 12 THEN '[1,0]' ELSE '[0,1]' END::halfvec
             FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+            JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
         """, (index_match.embedding_model(),))
 
     matches = index_match.match(None, {"titles": ["Software Engineer"], "skills": ["Rust"]},
@@ -83,9 +83,9 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     index_crawl.embed_tick()
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions") == [{"n": 2}]
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 1}]
-    assert index_rows("""SELECT b.facts#>>'{employment_types,claims,0,value}' AS employment
-                         FROM rolewatch_index.openings o JOIN rolewatch_index.version_board_facts b
-                         ON (b.opening_id,b.version)=(o.id,o.current_version)""") == [{"employment": "part-time"}]
+    assert index_rows("""SELECT v.facts AS board_facts FROM rolewatch_index.openings o
+                         JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id""")[0]["board_facts"][
+        "employment_types"]["claims"][0]["value"] == "part-time"
 
     boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
     crawl(24)
@@ -100,8 +100,9 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     opening_id = opening["id"]
     with store.db(control=True) as conn:
         row, saved, _ = next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))
-        ref = {index_version.INDEX_BOARD_VERSION: row["version"], "key": conn.execute(
-            "SELECT posting_key FROM rolewatch_index.posting_presence WHERE opening_id=%s", (opening_id,)).fetchone()["posting_key"]}
+        ref = conn.execute("""SELECT encode(v.version,'hex') AS index_board_version,p.posting_key AS key
+                              FROM rolewatch_index.posting_presence p JOIN rolewatch_index.posting_versions v ON v.id=p.version_id
+                              WHERE p.opening_id=%s""", (opening_id,)).fetchone()
     old_revision = index_version.BOARD_FACTS_REVISION
     monkeypatch.setattr(index_version, "BOARD_FACTS_REVISION", "updated-reader")
     replacement = PostingFacts(employer=Fact(claims=[Claim(value="Acme Inc.", source="board_field",
@@ -114,20 +115,17 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     with TestClient(api.app):
         reader.assert_not_called()
     with store.db(control=True) as conn:
-        # Until the refresh reaches a version, its saved facts stay in use. One without any is read from its payload.
+        # Until the refresh reaches a version, its saved facts stay in use.
         assert next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == saved
         reader.assert_not_called()
-        conn.execute("DELETE FROM rolewatch_index.version_board_facts WHERE version=%s", (row["version"],))
-        assert next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))[1] == replacement
-        assert reader.call_args.args[2]["title"] == "Engineer 1"
-        matched = index_work.match_postings(conn, [(opening_id, row["version"])])[0]["posting"]
-        assert matched[index_version.INDEX_BOARD_VERSION] == row["version"]
-        assert PostingFacts.model_validate(matched["board_facts"]) == replacement
-        assert PostingFacts.model_validate(job_store.with_board_facts(ref, conn=conn)["board_facts"]) == replacement
+        matched = index_work.match_postings(conn, [(opening_id, row["version_id"])])[0]["posting"]
+        assert matched[index_version.INDEX_BOARD_VERSION] == ref[index_version.INDEX_BOARD_VERSION]
+        assert PostingFacts.model_validate(matched["board_facts"]) == saved
+        assert PostingFacts.model_validate(job_store.with_board_facts(ref, conn=conn)["board_facts"]) == saved
         # A missing snapshot can borrow current fields but cannot cache them against an old version.
-        for missing in (None, "gone"):
+        for missing in (None, "0" * 64):
             fallback = job_store.with_board_facts({**ref, index_version.INDEX_BOARD_VERSION: missing}, conn=conn)
-            assert PostingFacts.model_validate(fallback["board_facts"]) == replacement
+            assert PostingFacts.model_validate(fallback["board_facts"]) == saved
             assert fallback[index_version.INDEX_BOARD_VERSION] is None
         conn.rollback()
     with monkeypatch.context() as older_worker:
@@ -138,7 +136,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     assert boards.reads == reads_before and reader.call_count == 3
     with store.db(control=True) as conn:
         newer, board, _ = next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))
-        assert newer["version"] == row["version"] and board == replacement
+        assert newer["version_id"] == row["version_id"] and board == replacement
         assert job_store.with_board_facts(ref, conn=conn)["board_facts"]["employer"]["state"] == "stated"
         # One whose key the board no longer lists reads its version alone.
         unlisted = {**ref, "key": "greenhouse:fixture:unlisted"}
@@ -152,7 +150,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     assert reader.call_count == 3
     with store.db(control=True) as conn:
         newer, board, _ = next(index_work.match_facts(conn, [opening_id], index_match.fact_steps()))
-        assert newer["version"] == row["version"] and board == replacement
+        assert newer["version_id"] == row["version_id"] and board == replacement
         assert conn.execute("SELECT count(*) AS n FROM rolewatch_index.posting_versions").fetchone()["n"] == 3
 
 
@@ -261,7 +259,7 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
         conn.execute("""INSERT INTO rolewatch_index.embeddings (text_digest,model,embedding)
                         SELECT v.embedding_key,%s,ARRAY[cos(o.id),sin(o.id)]::halfvec
                         FROM rolewatch_index.openings o
-                        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)""",
+                        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id""",
                      (model,))
     # The embeddings are there, so this pass only gives the open postings their codes. It never waits for a crawl's save.
     with store.db(control=True) as conn:
@@ -290,7 +288,7 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
         exact = [(row["id"], row["score"]) for row in conn.execute("""
             SELECT o.id,1-least(e.embedding <=> '[1,0]',e.embedding <=> '[0,1]') AS score
             FROM rolewatch_index.openings o
-            JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+            JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
             JOIN rolewatch_index.embeddings e ON e.text_digest=v.embedding_key ORDER BY score DESC,o.id""")]
         # Reading the whole pool takes more pages and keeps the same order.
         with monkeypatch.context() as paged:
@@ -314,9 +312,9 @@ def test_ranking_yields_the_exact_order(boards, operator_url, monkeypatch):
         confirmed = {opening for opening, _ in exact[::3]}
         conn.execute("""WITH list AS (INSERT INTO rolewatch_index.location_key_lists (id,confirmed)
                                       VALUES (gen_random_uuid(),%s) RETURNING id)
-                        INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
-                        SELECT o.id,o.current_version,'{}',(SELECT id FROM list),'0' FROM rolewatch_index.openings o
-                        JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(o.id,o.current_version)
+                        INSERT INTO rolewatch_index.location_keys (opening_id,version_id,reads_saved,list_id,snapshot_xmin)
+                        SELECT o.id,o.current_version_id,'{}',(SELECT id FROM list),'0' FROM rolewatch_index.openings o
+                        JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
                         WHERE o.id=ANY(%s)""",
                      (search_keys(Settings()), list(confirmed)))
         boosted = sorted(((opening, score + index_match.CONFIRMED_BOOST * (opening in confirmed))
@@ -335,17 +333,20 @@ def test_stale_key_lookup_starts_from_the_new_reads(disposable_database):
 
         def plan(horizon):
             return str(conn.execute("EXPLAIN " + index_work.STALE_KEY_OPENINGS,
-                                    {"steps": steps, "horizon": horizon}).fetchall())
+                                    {"steps": [bytes.fromhex(step) for step in steps], "horizon": horizon}).fetchall())
 
-        conn.execute("ALTER TABLE rolewatch_index.version_board_facts DROP CONSTRAINT version_board_facts_opening_id_version_fkey")
+        conn.execute("ALTER TABLE rolewatch_index.posting_versions DROP CONSTRAINT posting_versions_opening_id_fkey,"
+                     "DROP CONSTRAINT posting_versions_source_id_fkey")
         conn.execute("""INSERT INTO rolewatch_index.saved_facts (step_digest,read_digest,facts,saved_xid)
-                        SELECT %s,md5(n::text),'{}',n::text::xid8 FROM generate_series(1,50000) n""", (steps[0],))
-        conn.execute("""INSERT INTO rolewatch_index.version_board_facts (opening_id,version,facts,location_digest)
-                        SELECT n,'v','{}',md5(n::text) FROM generate_series(1,50000) n""")
-        conn.execute("CREATE INDEX board_location_digest ON rolewatch_index.version_board_facts (location_digest)")
-        conn.execute("""INSERT INTO rolewatch_index.location_keys (opening_id,version,reads_saved,list_id,snapshot_xmin)
-                        SELECT n,'v','{}',gen_random_uuid(),'0' FROM generate_series(1,50000) n""")
-        conn.execute("ANALYZE rolewatch_index.saved_facts,rolewatch_index.version_board_facts,"
+                        SELECT decode(%s,'hex'),decode(md5(n::text),'hex'),'{}',n::text::xid8
+                        FROM generate_series(1,50000) n""", (steps[0],))
+        conn.execute("""INSERT INTO rolewatch_index.posting_versions (id,opening_id,source_id,version,embedding_key,read_digest,
+                                                                      posting,facts,location_digest)
+                        SELECT n,n,0,md5(n::text)::bytea,'','','','',decode(md5(n::text),'hex')
+                        FROM generate_series(1,50000) n""")
+        conn.execute("""INSERT INTO rolewatch_index.location_keys (opening_id,version_id,reads_saved,list_id,snapshot_xmin)
+                        SELECT n,n,'{}',gen_random_uuid(),'0' FROM generate_series(1,50000) n""")
+        conn.execute("ANALYZE rolewatch_index.saved_facts,rolewatch_index.posting_versions,"
                      "rolewatch_index.location_keys")
         # After a complete scan, only the newest reads need a lookup against the keys.
         assert "saved_facts_saved_xid" in plan("49990")
@@ -355,7 +356,8 @@ def test_a_match_past_its_deadline_screens_the_candidates_it_found(boards, monke
     text = "Applicants must live in the United States."
     boards.rows[BOARD] = [listing(1), listing(2, content=text), listing(3)]
     crawl()
-    first, second, _ = index_rows("SELECT opening_id AS id,location_digest FROM rolewatch_index.version_board_facts ORDER BY 1")
+    first, second, _ = index_rows("SELECT opening_id AS id,encode(location_digest,'hex') AS location_digest "
+                                  "FROM rolewatch_index.posting_versions ORDER BY 1")
     in_us = Claim(value=WorkOption(mode="remote", hiring_area=["US"]), source="description", ref="description", quote=text)
     with store.db(control=True) as conn:
         store.save_posting_facts(index_match.fact_steps()[0], second["location_digest"],
@@ -383,7 +385,8 @@ def test_location_keys_catch_up_on_every_selection_before_the_slow_steps(boards,
     crawl()
     step = index_match.fact_steps()[0]
     with store.db(control=True) as conn:
-        for row in conn.execute("SELECT location_digest FROM rolewatch_index.version_board_facts").fetchall():
+        for row in conn.execute("SELECT encode(location_digest,'hex') AS location_digest "
+                                "FROM rolewatch_index.posting_versions").fetchall():
             store.save_posting_facts(step, row["location_digest"], PostingFacts(), conn=conn)
 
     def refused(**_):
