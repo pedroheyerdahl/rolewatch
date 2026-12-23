@@ -1,7 +1,9 @@
 from tests.search_fixtures import ingest_fixture, new_workspace
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from decimal import Decimal
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock
 from uuid import uuid4
@@ -14,7 +16,7 @@ from openai import APIStatusError, RateLimitError
 from psycopg.types.json import Jsonb
 
 from rolewatch.criteria import criteria_from
-from rolewatch import (ai_route, api, api_jobs, description_facts, graph, index_cascade, index_match, index_openings,
+from rolewatch import (ai_route, api, api_jobs, api_matching, description_facts, graph, index_cascade, index_match, index_openings,
                        index_sources, index_store, index_version, index_work, job_store, migrations, paid_usage,
                        screening_runs, stops, store, worker, workspace_store)
 from rolewatch.ai_steps import digests, reading_digests
@@ -68,7 +70,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
         store.save_posting_facts(previous[0], key, PostingFacts(), (previous[1], reply), conn=conn)
         store.save_posting_facts(location, index_store.location_digest(posting, index_version.read_board_facts("greenhouse", posting)), PostingFacts(), conn=conn)
     settings = Settings(residence="BR", work_arrangements=["remote"])
-    assert len(index_match.match(None, {}, settings)) == 1
+    assert len(index_match.match(None, {}, settings).postings) == 1
 
     # The index carries it to the current digest without a model read, so the requirement excludes the opening.
     with store.db(control=True) as conn:
@@ -79,7 +81,7 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
         row = conn.execute("SELECT reading FROM rolewatch_index.saved_facts WHERE step_digest=%s AND read_digest=%s",
                            (bytes.fromhex(detail), bytes.fromhex(key))).fetchone()
     assert row["reading"] == {name: value for name, value in reply.items() if name != "primary_work"}
-    assert index_match.match(None, {}, settings) == []
+    assert index_match.match(None, {}, settings).postings == []
 
 
 def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):
@@ -114,14 +116,14 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
     monkeypatch.setattr(index_match, "MATCH_CANDIDATES", 2, raising=False)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [tagged_id, unknown_id]
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings).postings] == [tagged_id, unknown_id]
     # The openings the match kept without a location read wait for a screening, so it asks the index for no read.
     location = digests([step])[step]
     assert not index_rows("SELECT 1 FROM rolewatch_index.read_demand")
     with store.db(control=True) as conn:
         store.save_posting_facts(location, index_store.location_digest(tagged, index_version.read_board_facts("ashby", tagged)), PostingFacts(), conn=conn)
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
-        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)] == [unknown_id]
+        assert [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings).postings] == [unknown_id]
     with store.db(control=True) as conn:
         conn.execute("DELETE FROM rolewatch_index.location_keys WHERE opening_id=%s", (tagged_id,))
         conn.execute("DELETE FROM rolewatch_index.saved_facts "
@@ -146,7 +148,7 @@ def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rul
             assert excluded_id in without_embeddings(conn)
         with store.bind_workspace(LOCAL_WORKSPACE_ID):
             # The page check, which reads the facts directly, decides it.
-            assert (excluded_id in [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings)]) == kept
+            assert (excluded_id in [row["id"] for row in index_match.match(LOCAL_WORKSPACE_ID, {}, settings).postings]) == kept
         with store.db(control=True) as conn:
             index_work.save_location_keys(conn, settled_scan(conn))
             assert (excluded_id in without_embeddings(conn)) == kept
@@ -354,7 +356,7 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
     # A new search reuses those reads before ranking, including keys computed before either read existed.
     assert index_facts.refresh_location_keys()
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
-    kept = index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"]))
+    kept = index_match.match(None, {}, Settings(residence="BR", work_arrangements=["remote"])).postings
     assert {row["posting"]["url"] for row in kept} == {f"{ACME_JOB}{i}" for i in (2, 3, 5)}
 
 
@@ -437,7 +439,7 @@ def test_backtest_ranks_strong_positives_without_triage_or_screening(match_searc
     with store.bind_workspace(LOCAL_WORKSPACE_ID):
         for workspace, refs in ((LOCAL_WORKSPACE_ID, expected[1:]), (None, expected)):
             hydrate.reset_mock()
-            rows = index_match.match(workspace, brief, settings, limit=2)
+            rows = index_match.match(workspace, brief, settings, limit=2).postings
             assert [(row["id"], row["version_id"]) for row in rows] == refs
             hydrate.assert_called_once_with(ANY, refs)
     assert index_rows("SELECT opening_id FROM rolewatch_index.read_demand") == []
@@ -550,6 +552,31 @@ def test_a_search_holds_only_the_openings_of_the_batch_it_saves(match_search, mo
     assert locked == [2, 2, 2]
 
 
+def test_a_save_batch_locks_openings_in_crawl_order_and_preserves_rank(match_search, monkeypatch):
+    run, _, _ = match_search
+    ingest = Mock(wraps=job_store.ingest_posting)
+    monkeypatch.setattr(job_store, "ingest_posting", ingest)
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    with ThreadPoolExecutor(max_workers=1) as pool, store.db(control=True) as writer:
+        first, second = [row["id"] for row in writer.execute(
+            "SELECT id FROM rolewatch_index.openings ORDER BY id LIMIT 2")]
+        monkeypatch.setattr(index_match, "ordered_candidates", lambda *_: iter(((second, None), (first, None))))
+        writer.execute("SELECT id FROM rolewatch_index.openings WHERE id=%s FOR UPDATE", (first,))
+        saved = pool.submit(run)
+        with psycopg.connect(store.database_url(), autocommit=True) as observer:
+            deadline = monotonic() + 5
+            while not observer.execute("""SELECT EXISTS (SELECT FROM pg_stat_activity
+                WHERE datname=current_database() AND %s=ANY(pg_blocking_pids(pid)))""",
+                (writer.info.backend_pid,)).fetchone()[0]:
+                assert not saved.done() and monotonic() < deadline, "Matching did not reach the held opening"
+                sleep(0.02)
+        # The matching batch must be waiting on the first opening without holding the second.
+        writer.execute("SELECT id FROM rolewatch_index.openings WHERE id=%s FOR UPDATE NOWAIT", (second,))
+    assert index_rows("SELECT state,seen FROM run_steps WHERE run_id=%s AND step_id='index_match'", saved.result()) == [
+        {"state": "ok", "seen": 2}]
+    assert [call.args[1]["id"] for call in ingest.call_args_list] == [second, first]
+
+
 @pytest.mark.parametrize("covered_by", ["key", "board"])
 def test_covering_a_company_brings_its_openings_below_the_ranking_cut(match_search, monkeypatch, covered_by):
     run, _, _ = match_search
@@ -571,6 +598,70 @@ def test_covering_a_company_brings_its_openings_below_the_ranking_cut(match_sear
     with store.db(control=True) as conn:
         conn.execute("UPDATE covered_companies SET workspace_id=%s", (other,))
     assert [row["shown"] for row in on_board()] == [False, True, True]
+
+
+@pytest.mark.parametrize(("outcome", "step_state", "seen", "scheduled"), [
+    ("empty", "ok", 0, 0),
+    ("cut", "error", 0, 0),
+    ("partial", "partial", 1, 1),
+    ("after_success", "error", 0, 0),
+    ("blocked", "error", 1, 0),
+])
+def test_search_status_reflects_ranking_deadline(match_search, monkeypatch, outcome, step_state, seen, scheduled):
+    run, _, screen = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
+    client = TestClient(api.app)
+    previous = None
+
+    def status():
+        response = client.get("/api/matching")
+        assert response.status_code == 200
+        return response.json()
+
+    if outcome == "after_success":
+        run()
+        assert len(screen()) == 3
+        previous = status()["updated_at"]
+        assert previous is not None
+
+    original = index_match.ordered_candidates
+
+    def rank(*args):
+        if outcome == "empty":
+            return
+        if outcome in ("partial", "blocked"):
+            yield next(original(*args))
+        raise index_match.RankingCut
+
+    monkeypatch.setattr(index_match, "ordered_candidates", rank)
+    if outcome == "blocked":
+        match = index_match.match
+
+        def match_then_block(*args, **kwargs):
+            result = match(*args, **kwargs)
+            candidate, = result.postings
+            response = client.put("/api/companies/block", json={"name": candidate["posting"]["company"], "blocked": True})
+            assert response.status_code == 200
+            return result
+
+        monkeypatch.setattr(index_match, "match", match_then_block)
+
+    run_id = run()
+    assert len(screen()) == scheduled
+    reason = None if outcome == "empty" else "timeout"
+    assert index_rows(
+        "SELECT state,seen,error,category FROM run_steps WHERE run_id=%s AND step_id='index_match'", run_id,
+    ) == [{"state": step_state, "seen": seen, "error": reason, "category": reason}]
+    finished, = index_rows("SELECT state,finished_at FROM runs WHERE id=%s", run_id)
+    assert finished["state"] == ("complete" if outcome == "empty" else "partial")
+    current = status()
+    assert current["onboarding"]["search_completed"] is (step_state != "error" or previous is not None)
+    if step_state == "error":
+        assert current["updated_at"] == previous
+    else:
+        assert datetime.fromisoformat(current["updated_at"]) == finished["finished_at"]
+    if outcome == "blocked":
+        assert not index_rows("SELECT id FROM jobs")
 
 
 @pytest.mark.parametrize("rank_error", ["timeout", "rate_limited", "openai_billing"])
@@ -653,22 +744,39 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
         assert index_work.decided_openings(conn) == [owned]
 
 
-def posting_status(job_id):
-    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        return conn.execute(f"SELECT {api_jobs.POSTING_STATUS} AS status, {ON_BOARD} AS open FROM jobs j WHERE id=%s",
-                            (job_id,)).fetchone()
-
-
-def test_an_application_found_in_the_index_closes_when_its_opening_closes(match_search, boards):
-    run, _, _ = match_search
+def test_a_crawl_refreshes_review_and_applications_when_openings_close_or_reopen(match_search, boards, monkeypatch):
+    run, _, screen = match_search
+    monkeypatch.setenv("INDEX_TITLE_TRIAGE", "0")
     run()
+    assert len(screen()) == 3
+    unrelated = new_workspace("user_unrelated")
     job, = index_rows("SELECT id FROM jobs WHERE title='Engineer 1'")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         job_store.record_status(conn, job["id"], "Submitted")
-    assert posting_status(job["id"]) == {"status": None, "open": True}
+
+    def browse(queue, workspace=LOCAL_WORKSPACE_ID):
+        with store.bind_workspace(workspace):
+            jobs = api_jobs.browse_jobs(10, 0, "recommended",
+                                        api_jobs.job_filters(status=[], title=[], place=[], queue=queue))
+            status = api_matching.matching_status()
+        assert jobs["inbox_revision"] == status["inbox_revision"]
+        return int(status["inbox_revision"]), {job["title"]: job["posting_status"] for job in jobs["jobs"]}
+
+    initial, _ = browse("review")
+    assert browse("applications") == (initial, {"Engineer 1": None})
+    unrelated_before = browse("review", unrelated)
     boards.rows[BOARD] = [listing(2), listing(3)]
     crawl(12)
-    assert posting_status(job["id"]) == {"status": "Closed", "open": False}
+    assert browse("applications") == (initial + 1, {"Engineer 1": "Closed"})
+    boards.rows[BOARD] = OSError("Board unavailable")
+    crawl(24)
+    assert browse("applications") == (initial + 1, {"Engineer 1": "Closed"})
+    # One transaction reopens the saved application and removes a different job from review.
+    boards.rows[BOARD] = [listing(1), listing(3)]
+    crawl(36)
+    assert browse("applications") == (initial + 2, {"Engineer 1": None})
+    assert browse("review") == (initial + 2, {"Engineer 3": None})
+    assert browse("review", unrelated) == unrelated_before
 
 
 def test_a_resumed_run_keeps_its_committed_index_match(match_search, monkeypatch):

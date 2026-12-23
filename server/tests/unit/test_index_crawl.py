@@ -5,13 +5,13 @@ from contextlib import closing
 from datetime import UTC, datetime
 from queue import Full, Queue
 from threading import Event, Lock
+from urllib.error import HTTPError
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
 from rolewatch import index_crawl, source_http
-from rolewatch.collector import PartialBoardRead
+from rolewatch.collector import PartialBoardRead, collect_boards
 
 
 READ = datetime(2026, 12, 1, tzinfo=UTC)
@@ -30,7 +30,7 @@ def proxies(monkeypatch):
 
 
 def read_all(sources, check_cancelled=lambda: None):
-    return list(index_crawl.read_lanes(sources, {s["id"]: {} for s in sources}, check_cancelled))
+    return list(index_crawl.read_lanes(sources, check_cancelled))
 
 
 def test_a_stalled_lane_holds_up_no_other_lane(proxies, monkeypatch):
@@ -65,20 +65,29 @@ def test_a_stalled_lane_holds_up_no_other_lane(proxies, monkeypatch):
     assert waited == [True]
 
 
-def test_partial_retry_saves_fetched_details_when_it_reuses_a_listing(monkeypatch):
+@pytest.mark.parametrize("retry_completes", [False, True], ids=["partial", "complete"])
+def test_retry_keeps_fresh_details_when_it_reuses_a_listing(retry_completes):
     saved = {"key": "existing"}
     fresh = saved | {"description": "Fresh detail"}
-    reused = {"key": "reused"}
-    pages = {"started": datetime.now(UTC)}
-    postings = [saved, reused]
-    known = {posting["key"]: posting for posting in postings}
-    index_crawl._record_fetched(pages, [fresh], known)
-    index_crawl._record_fetched(pages, postings, known)
-    record = Mock(return_value={})
-    monkeypatch.setattr(index_crawl.index_store, "record_source_read", record)
-    index_crawl.save_read({}, tenants(1)[0], 0, postings, PartialBoardRead(postings, TimeoutError()), pages)
-    assert record.call_args.args[2] == [fresh, reused]
-    assert set(record.call_args.kwargs["fetched"]) == {"existing"}
+    reused, earlier = {"key": "reused"}, {"key": "earlier"}
+    source = tenants(1)[0]
+    starts = []
+
+    def collect(source, *, read):
+        starts.append(read.started)
+        if len(starts) == 1:
+            read.fetched = {posting["key"]: posting for posting in (fresh, earlier)}
+            raise PartialBoardRead([fresh, earlier], HTTPError(source["url"], 429, "Throttled", None, None))
+        postings = [saved.copy(), reused]
+        if retry_completes:
+            return postings
+        raise PartialBoardRead(postings, TimeoutError())
+
+    read, = collect_boards([(source, {})], collect, check_cancelled=lambda: None)
+    assert starts == [read.started, read.started] and read.started is not None
+    assert read.complete == retry_completes
+    assert read.postings == ([fresh, reused] if retry_completes else [fresh, earlier, reused])
+    assert set(read.fetched) == ({"existing"} if retry_completes else {"existing", "earlier"})
 
 
 def test_platform_hosts_workday_proxy_ips_and_first_reads_have_lanes_of_their_own(proxies):
@@ -118,7 +127,7 @@ def test_a_failing_consumer_stops_every_lane(proxies, monkeypatch):
     monkeypatch.setattr(index_crawl, "read_source", read)
     sources = [source | {"id": number}
                for number, source in enumerate(tenants(20) + tenants(20, "greenhouse"))]
-    with closing(index_crawl.read_lanes(sources, {s["id"]: {} for s in sources}, lambda: None)) as results:
+    with closing(index_crawl.read_lanes(sources, lambda: None)) as results:
         next(results)
         assert full.wait(5), "A lane should wait when the consumer stops taking results"
     assert len(reads) < len(sources) // 2

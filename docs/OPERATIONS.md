@@ -719,7 +719,10 @@ present posting was last seen, as `index_openings.LAST_SEEN` does. A detail page
 an ad with an empty body, leaves the read complete, since the listing still names it: a known posting keeps its last
 read and a new page waits in `pages_without_posting` (retried next crawl when the failure may pass). Only a read whose
 detail pages all fail, at least five, fails as a whole, and its pages are retried next crawl. On Workday any failed
-page fails the read, since its saved requisition can differ from the page's key. Change feeds read after the boards.
+page fails the read, since its saved requisition can differ from the page's key. A throttle retry keeps the time
+the original read began. If the retry reuses a cached posting, the writer saves any fresher detail already fetched
+for that posting. Only a complete read can close postings simply because the listing omitted them. Change feeds
+read after the boards.
 A source paused after five failed reads is read again
 a day after it paused, so a reader fixed since resumes it, then a week after each further failure, and resumes when
 that whole read completes; a change feed's windows move its cursor on the way. While half of a platform's active

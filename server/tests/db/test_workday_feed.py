@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
+from rolewatch.collector import BoardRead
 from rolewatch import (api, api_jobs, description_facts, index_crawl, index_match, index_openings, index_sources,
                        index_store, index_text, index_version, index_work, job_store, screening_runs, store,
                        workday_feed, worker, workspace_store)
@@ -50,7 +51,7 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
         list_posting(conn, site["url"], listed, seen_at=SLOT)
     monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
     settings = Settings(residence="BR", work_arrangements=["remote"])
-    match, = index_match.match(None, {}, settings)
+    match, = index_match.match(None, {}, settings).postings
     posting = job_store.screening_posting(match["posting"])
     assert index_store.collected_posting(posting) is None
     assert index_store.collected_posting(posting) is None
@@ -98,13 +99,13 @@ def test_search_uses_verified_evidence_only_after_the_crawl_succeeds(disposable_
     store.save_posting_facts(location, key, facts)
     with store.db(control=True) as conn:
         assert not index_work.unchecked_versions(conn, location, [match["id"]])
-    assert not index_match.match(None, {}, settings)
-    assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"}))
+    assert not index_match.match(None, {}, settings).postings
+    assert index_match.match(None, {}, settings.model_copy(update={"residence": "US"})).postings
     with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_index.workday_details SET expires_at='epoch'")
     # Even an existing answer for the incomplete feed cannot stand in for the expired page.
     store.save_posting_facts(location, description_facts.read_key(posting, description_facts.LOCATION_STEP), facts)
-    assert index_match.match(None, {}, settings)
+    assert index_match.match(None, {}, settings).postings
 
 
 def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_leave_out(
@@ -167,7 +168,7 @@ def test_a_workday_file_saves_sightings_and_closes_what_three_files_in_a_row_lea
     assert pharmacist["raw"].keys().isdisjoint(("title", "url", "applyUrl"))
     assert pharmacist["raw"]["first_published"] == "2026-12-01"
     assert pharmacist["application_url"] == pharmacist["url"] + "/apply"
-    index_store.record_source_read(claim(SLOT), site, [pharmacist], complete=False, fetched=set())
+    index_store.record_source_read(claim(SLOT), BoardRead(site, [pharmacist], failure=TimeoutError(), fetched={}))
 
     # The next day's file, with the same text, only sights the postings again, and updates the pharmacist.
     later = snapshot + timedelta(days=1)
@@ -327,8 +328,7 @@ def test_workday_crawl_reconciles_feed_candidates_with_one_board_read(disposable
         conn.execute("UPDATE rolewatch_index.posting_presence SET feed_missing_since=now()")
         conn.execute("UPDATE rolewatch_index.posting_presence SET check_due_at=now() WHERE opening_id=%s", (doctor,))
 
-    def read_board(_, *, outcomes):
-        outcomes["started"] = datetime.now(UTC)
+    def read_board(_, *, read):
         reading_board.set()
         return live
 
@@ -391,8 +391,8 @@ def test_workday_board_read_and_exact_check_keep_the_newer_result(disposable_dat
         row = conn.execute("SELECT id,kind,url,employer AS name FROM rolewatch_index.sources").fetchone()
 
     def save_board(started):
-        index_crawl.save_read(claim(SLOT), row, 0, [porter] if exact_live else [porter, nurse], None,
-                              {"started": started, "gone": [nurse["key"]] if exact_live else []})
+        index_crawl.save_read(claim(SLOT), BoardRead(row, [porter] if exact_live else [porter, nurse],
+                                                    started=started, gone={nurse["key"]} if exact_live else set()))
 
     def fetch_detail(*_):
         if order == "stale_exact_last":
@@ -426,6 +426,7 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,opening_id)
                         VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}',%s)""", (nurse,))
         assert api_jobs.job_detail(conn, "nurse")["may_be_closed"]
+        revision = conn.execute("SELECT revision FROM inbox_revision").fetchone()["revision"]
     with store.db(control=True) as conn:
         index_store.request_closure_checks(conn)
     pages = {"Nurse": None, "Therapist": {"id": "JR26-33311", "title": "Therapist", "url": workday_posting(
@@ -466,6 +467,7 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_presence WHERE feed_missing_since IS NOT NULL"
                       ) == [{"n": 0}]
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert conn.execute("SELECT revision FROM inbox_revision").fetchone()["revision"] == revision + 1
         assert not api_jobs.job_detail(conn, "nurse")["may_be_closed"]
         # An application shows when its posting closed.
         conn.execute("UPDATE jobs SET status='Submitted' WHERE id='nurse'")

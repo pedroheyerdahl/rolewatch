@@ -44,6 +44,8 @@ test.describe('application dates in the Persian calendar', () => {
 });
 
 test('opens the job post and confirms an undoable submission', async ({ page, context }) => {
+  await page.clock.install();
+  let revision = 0;
   const job = {
     ...pollingJob,
     url: 'https://example.test/job/apply',
@@ -57,13 +59,15 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   let submissionEvent: number | null = 42;
   const releaseSubmission = Promise.withResolvers<void>();
   await mockMatching(page, () => ({
-    ...matchingStatus(false),
+    ...matchingStatus(false, String(revision)),
     onboarding: { brief_saved: false, has_evidence: false, search_completed: false, hidden: false },
   }));
   await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     const visible = queue === 'applications' ? application : application ? null : job;
-    return route.fulfill({ json: browseResponse(visible ? [visible] : []) });
+    return route.fulfill({
+      json: browseResponse(visible ? [visible] : [], false, String(revision)),
+    });
   });
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: application ?? job }));
   await context.route(job.posting_url, (route) => route.fulfill({ body: 'Application form' }));
@@ -147,16 +151,23 @@ test('opens the job post and confirms an undoable submission', async ({ page, co
   await expect(detail.getByText('Role · Unclear', { exact: true })).toBeVisible();
 
   application = { ...submitted, posting_status: 'Closed' };
+  revision++;
   await page.route('**/api/jobs/metadata?scope=filtered&*', (route) =>
     route.fulfill({ json: filteredMetadata(1, { status: [{ value: 'Closed', count: 1 }] }) }),
   );
-  await page.reload();
+  await page.clock.fastForward(31_000);
   await expect(card.getByText('Closed', { exact: true })).toBeVisible();
   await expect(detail.getByRole('combobox', { name: 'Application stage' })).toHaveText('Submitted');
   await expect(card.locator('time')).toContainText('Submitted');
   await page.locator('summary[aria-label="Status"]').click();
   await page.getByRole('checkbox', { name: /^Closed/ }).click();
   await expect(page).toHaveURL(/status=Closed/);
+  await page.goBack();
+  await expect(page).toHaveURL('/applications');
+  application = submitted;
+  revision++;
+  await page.clock.fastForward(31_000);
+  await expect(card.getByText('Closed', { exact: true })).toHaveCount(0);
 });
 
 test('a pending application update refreshes the job list and open details after navigation', async ({

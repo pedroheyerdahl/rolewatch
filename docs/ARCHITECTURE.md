@@ -91,6 +91,10 @@ The [workspace matching step](../server/rolewatch/index_cascade.py) keeps
 reusable assessments. Candidates that need screening can go through
 [title triage](AI_WORKFLOWS.md#51-title-triage) first. The worker records
 matching failures on the run so its status can reflect incomplete work.
+A ranking deadline keeps the candidates already found and reports a partial run.
+If matching saved no usable work, its step records a timeout and the run does not
+advance the inbox's last matching time or complete first-search onboarding.
+A search that finishes with no matches still counts as complete.
 
 ### One job per opening
 

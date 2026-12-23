@@ -92,13 +92,14 @@ export default function Workspace({
   const { tab, guidedSetup } = useSettingsTab(pathname);
   const isProfile = tab === SETTINGS_TABS.profile;
   const isPreferences = tab === SETTINGS_TABS.preferences;
-  const isJobQueue = Object.values(JOB_VIEWS).some(({ href }) => pathname === href);
+  const jobView = Object.values(JOB_VIEWS).find(({ href }) => pathname === href);
+  const isJobQueue = !!jobView;
   const inInbox = pathname === JOB_VIEWS.review.href;
-  const inScreenedOut = pathname === JOB_VIEWS.screened_out.href;
+  const poll = jobView?.poll ?? false;
   const [fullSearchCompleted, setFullSearchCompleted] = useState(false);
   const waitingForBanner = !betaNoticeDismissed && !fullSearchCompleted;
-  const followsMatching = inInbox || inScreenedOut;
-  const status = useMatchingStatus(inInbox, followsMatching, waitingForBanner);
+  const followsMatching = poll === 'matching';
+  const status = useMatchingStatus(inInbox, poll, waitingForBanner);
   const { data: matching, refetch: refetchMatching } = status;
   const checkingJobs = matching !== undefined && matchingBusy(matching);
   const inboxRevision = matching?.inbox_revision;
@@ -107,9 +108,8 @@ export default function Workspace({
   useEffect(() => {
     if (previousPathname.current === pathname) return;
     previousPathname.current = pathname;
-    if (inScreenedOut || (!inInbox && waitingForBanner))
-      void refetchMatching({ cancelRefetch: false });
-  }, [inInbox, inScreenedOut, pathname, refetchMatching, waitingForBanner]);
+    if (!inInbox && (poll || waitingForBanner)) void refetchMatching({ cancelRefetch: false });
+  }, [inInbox, pathname, poll, refetchMatching, waitingForBanner]);
   // Keep the banner once the first search completes, whichever page is open.
   if (matching?.onboarding.search_completed && !fullSearchCompleted) setFullSearchCompleted(true);
   const countsQuery = useQuery(jobCountsQuery);

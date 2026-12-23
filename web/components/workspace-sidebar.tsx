@@ -11,10 +11,20 @@ import { WorkspaceIcon } from './workspace-icon';
 export const MOBILE_WORKSPACE = '(max-width: 760px)';
 
 export const JOB_VIEWS = {
-  review: { href: '/inbox', label: 'Job inbox', icon: 'inbox' },
-  applications: { href: '/applications', label: 'Applications', icon: 'applications' },
-  skipped: { href: '/skipped', label: 'Skipped', icon: 'skipped' },
-  screened_out: { href: '/screened-out', label: 'Screened out', icon: 'screenedOut' },
+  review: { href: '/inbox', label: 'Job inbox', icon: 'inbox', poll: 'matching' },
+  applications: {
+    href: '/applications',
+    label: 'Applications',
+    icon: 'applications',
+    poll: 'revision',
+  },
+  skipped: { href: '/skipped', label: 'Skipped', icon: 'skipped', poll: false },
+  screened_out: {
+    href: '/screened-out',
+    label: 'Screened out',
+    icon: 'screenedOut',
+    poll: 'matching',
+  },
 } as const;
 
 type NavigationItem = {

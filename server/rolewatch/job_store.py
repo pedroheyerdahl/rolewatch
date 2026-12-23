@@ -476,13 +476,26 @@ def ingest_posting(conn, opening, profile, run_id, *, ranked=False):
 SHOWN_VERSION = f"(SELECT {index_version.VERSION} FROM rolewatch_index.posting_versions v WHERE v.id=o.current_version_id)"
 
 
-def keep_one_job(conn, opening_ids, *, shown=SHOWN_VERSION):
+def revise_inboxes(conn, workspaces):
+    """Bump each affected workspace's revision, taking the locks in workspace order."""
+    if workspaces:
+        conn.execute("""
+            WITH locked AS (
+                SELECT workspace_id FROM inbox_revision WHERE workspace_id=ANY(%s)
+                ORDER BY workspace_id FOR NO KEY UPDATE
+            )
+            UPDATE inbox_revision r SET revision=revision+1 FROM locked
+            WHERE r.workspace_id=locked.workspace_id
+        """, (sorted(workspaces),))
+
+
+def keep_one_job(conn, opening_ids, *, shown=SHOWN_VERSION, revisions=None):
     """Leave each workspace one job for each of these openings: the one with a decision, else one a person acted on,
     else one already screened, on the posting the opening shows if it can. A copy no person acted on goes with its
     checks, and any other stays as history."""
     # A decision locks its job, so one made meanwhile is seen here.
     conn.execute("SELECT 1 FROM jobs WHERE opening_id=ANY(%s) ORDER BY workspace_id,id FOR UPDATE", (opening_ids,))
-    conn.execute(f"""
+    affected = conn.execute(f"""
         WITH openings AS (
             SELECT j.workspace_id,j.id,{UNTOUCHED} AS untouched,
                    bool_or(j.ranked) OVER (PARTITION BY j.workspace_id,j.opening_id) AS ranked,
@@ -501,13 +514,16 @@ def keep_one_job(conn, opening_ids, *, shown=SHOWN_VERSION):
         ), checks AS (
             DELETE FROM assessments a USING openings o
             WHERE (a.workspace_id,a.job_id)=(o.workspace_id,o.id) AND NOT o.kept AND o.untouched
-        ), revised AS (
-            -- An open inbox reads its jobs again, so no card outlives its job.
-            UPDATE inbox_revision r SET revision=revision+1
-            WHERE EXISTS (SELECT FROM openings o WHERE o.workspace_id=r.workspace_id AND NOT o.kept)
+        ), removed AS (
+            DELETE FROM jobs j USING openings o
+            WHERE (j.workspace_id,j.id)=(o.workspace_id,o.id) AND NOT o.kept AND o.untouched
         )
-        DELETE FROM jobs j USING openings o
-        WHERE (j.workspace_id,j.id)=(o.workspace_id,o.id) AND NOT o.kept AND o.untouched""", (opening_ids,))
+        SELECT DISTINCT workspace_id FROM openings WHERE NOT kept""", (opening_ids,))
+    workspaces = {row["workspace_id"] for row in affected}
+    if revisions is None:
+        revise_inboxes(conn, workspaces)
+    else:
+        revisions.update(workspaces)
 
 
 _USE_CURRENT_STAGE = object()

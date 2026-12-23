@@ -274,8 +274,10 @@ def _screen_best(criteria, profile, progress):
     start_before = min(monotonic() + START_SCREENING_SECONDS, progress.deadline)
     settings = graph.settings({"profile": profile})
     with guest_spend():
-        candidates = index_match.match(None, criteria, settings, limit=MAX_CANDIDATES, rank_seconds=RANK_SECONDS,
-                                       queue_fact_reads=False, focus_slots=(SCREEN_FIRST - FOCUS_SLOTS, FOCUS_SLOTS))
+        candidates = index_match.match(
+            None, criteria, settings, limit=MAX_CANDIDATES, rank_seconds=RANK_SECONDS,
+            queue_fact_reads=False, focus_slots=(SCREEN_FIRST - FOCUS_SLOTS, FOCUS_SLOTS),
+        ).postings
         progress.checked = 0
         screened, reason = _screen_candidates(candidates, profile, progress, start_before)
     event("guest_search_completed", reason=reason, candidates=len(candidates), seen=screened,
