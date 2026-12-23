@@ -398,7 +398,7 @@ def _dedup_batch(pending, check_claim, totals, ask_model):
             comparisons = {new: compare(new, candidates) for new, candidates in group.items()}
             changed = set()  # Openings a merge in this group changed or removed.
             for new, candidates in group.items():
-                into = _settle(new, comparisons[new], changed.intersection(candidates), check_claim, totals)
+                into = _settle(new, comparisons[new], changed.intersection(candidates), totals)
                 if into:
                     merged[new] = into
                     changed |= {new, into}
@@ -409,7 +409,7 @@ def _dedup_batch(pending, check_claim, totals, ask_model):
                     postings |= _postings(conn, sorted(survivors))
 
 
-def _settle(new, comparison, changed, check_claim, totals):
+def _settle(new, comparison, changed, totals):
     """Save what comparing an opening found, and return the opening it merged into, if any. One that is not settled
     waits for a later pass: its comparison failed, needs the model, or used a candidate that changed meanwhile."""
     try:
@@ -430,7 +430,6 @@ def _settle(new, comparison, changed, check_claim, totals):
         return None
     if changed:
         return None
-    check_claim()  # A stop or a lost claim during the model call writes nothing.
     try:
         with db(control=True) as conn:
             index_openings.record_dedup_decisions(conn, new, decisions)

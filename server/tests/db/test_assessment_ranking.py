@@ -143,6 +143,9 @@ def test_an_opening_listed_several_times_is_one_card_and_records_the_selected_ap
     assert counted["total"] == api_client.get("/api/jobs/metadata", params={"scope": "queues"}).json()["totals"]["review"] == 4
     alternate, = api_client.get(f"/api/jobs/{primary}").json()["alternate_postings"]
     assert alternate["id"] == copy
+    # Skipping the copy that may not hire there says nothing about the one that does. Applying settles both.
+    assert api_client.patch(f"/api/jobs/{copy}/application", json={"status": "Decided not to apply"}).status_code == 200
+    assert cards() == [primary, staff, blumenau, sao_paulo]
     assert api_client.patch(f"/api/jobs/{copy}/application", json={"status": "Submitted"}).status_code == 200
     assert cards() == [staff, blumenau, sao_paulo]
     assert conn.execute("SELECT status FROM jobs WHERE id=%s", (primary,)).fetchone()["status"] == "Not applied yet"
