@@ -138,6 +138,11 @@ def test_index_jobs_read_only_the_openings_that_changed(boards, monkeypatch):
         index_facts.catch_up_location_keys()
     assert index_rows(queued) == [{"opening_id": two}]
     assert index_rows(saved_keys) == before
+    # Rules that change twice before a pass queue each opening once, the closed one still waiting included.
+    with store.db(control=True) as conn:
+        for revision in ("newer rules", "newest rules"):
+            assert index_work.queue_all_on_change(conn, "location_keys", revision)
+    assert index_rows(queued.replace("DISTINCT ", "")) == [{"opening_id": one}, {"opening_id": two}, {"opening_id": three}]
     settle()
 
 

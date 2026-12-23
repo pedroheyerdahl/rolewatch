@@ -119,8 +119,11 @@ def queue_all_on_change(conn, job, revision):
                            ON CONFLICT (job) DO UPDATE SET revision=EXCLUDED.revision
                            WHERE r.revision<>EXCLUDED.revision""", (job, revision)).rowcount:
         return False
-    conn.execute("""INSERT INTO rolewatch_index.opening_work (job,opening_id)
-                    SELECT %s,id FROM rolewatch_index.openings WHERE state='open' ORDER BY id""", (job,))
+    # The new entries replace those still waiting, so a second change does not make the job read every opening twice.
+    conn.execute("""WITH waiting AS (DELETE FROM rolewatch_index.opening_work WHERE job=%(job)s RETURNING opening_id)
+                    INSERT INTO rolewatch_index.opening_work (job,opening_id)
+                    SELECT %(job)s,id FROM (SELECT id FROM rolewatch_index.openings WHERE state='open'
+                                            UNION SELECT opening_id FROM waiting) due ORDER BY id""", {"job": job})
     return True
 
 
