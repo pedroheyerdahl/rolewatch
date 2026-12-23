@@ -433,6 +433,13 @@ def test_openai_honors_completion_limit_on_the_tier_its_wait_allows(disposable_d
           background_work(scheduled is True)):
         assert invoke_openai(SimpleNamespace(invoke=invoke), "Read facts.", "A posting", step="description_facts") == "facts"
     assert asked == requests
+    with store.db(control=True) as conn:
+        usage = conn.execute("""SELECT calls,reserved_dollars,unreported_dollars
+            FROM rolewatch_control.provider_usage WHERE workspace_id=%s AND provider='openai'""",
+                             (INDEX_WORKSPACE_ID,)).fetchone()
+    # Both tiers share the same hold. A result without usage consumes that hold once.
+    assert (usage["calls"], usage["reserved_dollars"]) == (1, 0)
+    assert usage["unreported_dollars"] > 0
 
 
 def test_openai_usage_is_priced_at_the_requested_model_whatever_the_route_names_it(conn, capsys):

@@ -543,24 +543,23 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step, context: dic
             if usage is None:
                 return model.invoke(messages)
             # Every call holds its worst case, so it caps the output that the hold was priced at.
-            if call is not None and flex_tier():
+            tiers = ("budgeted_flex", "budgeted") if call is not None and flex_tier() else ("budgeted",)
+            for tier in tiers:
                 try:
                     return model.invoke(messages, config={"callbacks": [usage],
-                                                          "configurable": {"rolewatch_openai_request": "budgeted_flex"}})
+                                                          "configurable": {"rolewatch_openai_request": tier}})
                 except APIStatusError as error:
-                    if not flex_unavailable(error, step):
+                    if tier != "budgeted_flex" or not flex_unavailable(error, step):
                         raise
-            return model.invoke(messages, config={"callbacks": [usage],
-                                                  "configurable": {"rolewatch_openai_request": "budgeted"}})
-        except ContentFilterFinishReasonError as error:
+        except (ContentFilterFinishReasonError, LengthFinishReasonError) as error:
             # The SDK can raise before LangChain has a response or runs its usage callback.
-            filtered_usage = completion_usage(error.completion)
-            if filtered_usage is not None and usage is not None and not usage.usage_metadata:
-                usage.usage_metadata[error.completion.model or ""] = filtered_usage
-            raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=filtered_usage)) from None
-        except LengthFinishReasonError as error:
-            if observer is not None and not usage.usage_metadata and (tokens := completion_usage(error.completion)):
+            filtered = isinstance(error, ContentFilterFinishReasonError)
+            missing_usage = usage is not None and not usage.usage_metadata
+            tokens = completion_usage(error.completion) if filtered or (observer is not None and missing_usage) else None
+            if tokens is not None and missing_usage:
                 usage.usage_metadata[error.completion.model or ""] = tokens
+            if filtered:
+                raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=tokens)) from None
             raise
         except APIStatusError:
             refused = True  # OpenAI bills no error response, so it settles at nothing, not at the hold.
