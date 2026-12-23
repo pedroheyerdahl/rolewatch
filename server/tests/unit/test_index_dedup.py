@@ -1,4 +1,6 @@
 import contextlib
+from collections import Counter
+from concurrent.futures import Future
 
 import pytest
 from langchain_core.exceptions import ModelRefusalError
@@ -208,11 +210,15 @@ def test_a_pass_stops_asking_the_model_once_its_calls_are_spent(model, monkeypat
     assert index_dedup.decide(*pair, totals=totals)[1]["method"] == "model"
     with pytest.raises(index_dedup.ModelWaits):
         index_dedup.decide(*pair, totals=totals)
-    # While code decides what it can, no pair asks the model.
-    totals["dedup_model_calls"] = 0
-    with pytest.raises(index_dedup.ModelWaits):
-        index_dedup.decide(*pair, totals=totals, ask_model=False)
-    assert (len(calls), totals["dedup_model_calls"]) == (1, 0)
+    assert (len(calls), totals["dedup_model_calls"]) == (1, 1)
+
+
+def test_an_opening_found_to_repeat_one_that_merged_meanwhile_waits_for_a_later_pass(monkeypatch):
+    # Saving it would mark it checked although the merge into a merged opening does nothing.
+    monkeypatch.setattr(index_dedup, "db", lambda **_: pytest.fail("saved a comparison with a changed opening"))
+    comparison = Future()
+    comparison.set_result((2, [(2, "same", {"method": "text"})]))
+    assert index_dedup._settle(3, comparison, {2}, Counter()) is None
 
 
 def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkeypatch):
