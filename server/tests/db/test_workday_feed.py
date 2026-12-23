@@ -426,6 +426,7 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,opening_id)
                         VALUES ('nurse','Nurse','WVU Medicine','https://example.test/job','v1','{"raw":{}}',%s)""", (nurse,))
         assert api_jobs.job_detail(conn, "nurse")["may_be_closed"]
+        revision = conn.execute("SELECT revision FROM inbox_revision").fetchone()["revision"]
     with store.db(control=True) as conn:
         index_store.request_closure_checks(conn)
     pages = {"Nurse": None, "Therapist": {"id": "JR26-33311", "title": "Therapist", "url": workday_posting(
@@ -466,6 +467,7 @@ def test_a_candidate_a_workspace_needs_is_checked_first_and_shows_may_be_closed_
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_presence WHERE feed_missing_since IS NOT NULL"
                       ) == [{"n": 0}]
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert conn.execute("SELECT revision FROM inbox_revision").fetchone()["revision"] == revision + 1
         assert not api_jobs.job_detail(conn, "nurse")["may_be_closed"]
         # An application shows when its posting closed.
         conn.execute("UPDATE jobs SET status='Submitted' WHERE id='nurse'")

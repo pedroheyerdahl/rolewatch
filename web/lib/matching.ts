@@ -17,15 +17,19 @@ export const MatchingStatusContext = createContext<ReturnType<typeof useMatching
   null,
 );
 
-export function useMatchingStatus(inInbox: boolean, idlePoll: boolean, waitingForBanner: boolean) {
+export function useMatchingStatus(
+  inInbox: boolean,
+  poll: 'matching' | 'revision' | false,
+  waitingForBanner: boolean,
+) {
   const client = useQueryClient();
   const [visitSettled, setVisitSettled] = useState(false);
   if (!inInbox && visitSettled) setVisitSettled(false);
   const status = useQuery({
     ...matchingQuery,
-    enabled: inInbox ? visitSettled : idlePoll || waitingForBanner,
+    enabled: inInbox ? visitSettled : !!poll || waitingForBanner,
     refetchInterval: ({ state: { data } }) =>
-      data && matchingBusy(data) ? ACTIVE_POLL_MS : idlePoll && IDLE_POLL_MS,
+      poll !== 'revision' && data && matchingBusy(data) ? ACTIVE_POLL_MS : !!poll && IDLE_POLL_MS,
   });
   useEffect(() => {
     if (!inInbox) return;
