@@ -547,8 +547,7 @@ def trim_memory():
     """Give the system back the memory the C allocator has freed but keeps, and log resident memory around it.
 
     The allocator keeps freed memory resident until told otherwise, and the host bills it. A large used figure means
-    live objects.
-    Only Linux with glibc, the hosted image, has these calls, so a local macOS worker does nothing."""
+    live objects. Only Linux with glibc, the hosted image, has these calls, so a local macOS worker does nothing."""
     if sys.platform != "linux":
         return
     libc = ctypes.CDLL(None)
