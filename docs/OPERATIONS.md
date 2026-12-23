@@ -815,6 +815,20 @@ name (the worker image carries the labels for this). A posting read again under 
 back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
 the embedding pass builds; retention waits for it.
 
+To size the workspace pin exception, run this command against a complete disposable restore
+with `DATABASE_URL` set to that restore.
+
+```sh
+uv run --locked --python 3.12 --directory server python ../ops/retention-sizing.py
+```
+
+The read-only report counts each closed opening family once by age, benchmark label and workspace pin type.
+For unlabeled families past 90 days linked solely by untouched, never-surfaced jobs with completed exclusions,
+it reports opening, version and presence tuple bytes. It counts each compressed description once and identifies
+references from other versions, jobs and saved assessments. These figures describe stored data.
+Workspace pins still protect those families, so the figures do not predict volume savings.
+The command fails if the query reaches its 30-second timeout.
+
 A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved reads again
 unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes
 those rows (`retired_reads` in the scorecard) three days after the change that retired them, which it dates by the newest read saved under the old digest. A rollback

@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
@@ -215,6 +217,73 @@ def test_retention_trims_closed_openings_by_age_and_keeps_what_a_workspace_or_op
     assert reopened["state"] == "open" and "trimmed" not in reopened["posting"]
     assert reopened["posting"]["description"].endswith("Now hiring.")
     assert "data_compliance" not in reopened["posting"]["raw"]
+
+
+def test_retention_sizing_counts_pins_and_shared_descriptions(boards):
+    ages = {1: 13, 2: 15, 3: 29, 4: 31, 5: 89, 6: 91, 7: 95, 8: 99,
+            9: 100, 10: 100, 11: 100, 12: 100, 13: 100, 14: 100, 15: 100, 16: 100}
+    posts = {n: listing(n, content=f"Own data pipelines for project {n}. " * 30) for n in range(1, 18)}
+    # Two candidate roots share one body. Another candidate shares a body with an open root.
+    for target, src in ((7, 6), (8, 17)):
+        posts[target]["content"] = posts[src]["content"]
+    boards.rows[BOARD] = list(posts.values())
+    crawl()
+    second = UUID("fe34b688-7db6-4701-8a3f-a07daa080848")
+    with store.db(control=True) as conn:
+        ids = {int(o["title"].split()[-1]): o["id"] for o in
+               conn.execute("SELECT id,title FROM rolewatch_index.openings")}
+        for n, days in ages.items():
+            conn.execute("""UPDATE rolewatch_index.openings SET state='closed',
+                closed_at=now()-make_interval(days=>%s) WHERE id=%s""", (days, ids[n]))
+        conn.execute("UPDATE rolewatch_index.posting_presence SET present=false WHERE opening_id=ANY(%s)",
+                     ([ids[n] for n in ages],))
+        conn.execute("""UPDATE rolewatch_index.openings SET state='merged',merged_into=%s
+                     WHERE id=%s""", (ids[6], ids[16]))
+        for ws in (LOCAL_WORKSPACE_ID, second):
+            conn.execute("""INSERT INTO rolewatch_control.workspaces (id,auth_subject)
+                           VALUES (%s,%s) ON CONFLICT DO NOTHING""", (ws, str(ws)))
+        conn.execute("UPDATE rolewatch_index.posting_versions SET read_digest=%s WHERE opening_id=%s",
+                     (index_retention.bench_digests()[0], ids[9]))
+        conn.execute("""
+            INSERT INTO rolewatch_index.openings(identity_keys,title,current_version,state,closed_at)
+            SELECT ARRAY['retention-fixture-' || n], 'Fixture', 'v1', 'closed', now() - interval '100 days'
+            FROM generate_series(1, 10001) AS n
+        """)
+
+    for n, ws in [(n, LOCAL_WORKSPACE_ID) for n in (2, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14)] + [
+            (6, second), (10, second)]:
+        with store.bind_workspace(ws), store.db() as conn:
+            ident = str(n)
+            conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,opening_id,status,
+                              restore_override,description_digest)
+                         VALUES (%s,'Fixture','Fixture','https://example.test',%s,'{}',%s,%s,
+                                 CASE WHEN %s THEN '{}'::jsonb END,%s)""",
+                         (ident, ident, ids[n], "Submitted" if n == 10 and ws == second else "Not applied yet",
+                          n == 12, index_text.digest(posts[6]["content"].strip()) if n == 6 else None))
+            conn.execute("""INSERT INTO assessments(version,job_id,state,input,result,description_digest)
+                         VALUES (%s,%s,%s,'{}','{"outcome":"excluded"}',%s)""",
+                         (ident, ident, "queued" if n == 11 else "complete",
+                          index_text.digest(posts[16]["content"].strip()) if n == 6 and ws == LOCAL_WORKSPACE_ID
+                          else None))
+            if n == 13:
+                conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source)
+                             VALUES (%s,%s,'skip','review')""", (ident, ident))
+            if n == 14:
+                conn.execute("UPDATE jobs SET surfaced_at=now() WHERE id=%s", (ident,))
+
+    measured = json.loads(subprocess.check_output(
+        [sys.executable, str(Path(__file__).resolve().parents[3] / "ops/retention-sizing.py")]))
+    cohorts = {(r["age"], r["pin"], r["labeled"]): r for r in measured["cohorts"]}
+    assert len(cohorts) == 8
+    clean = cohorts["delete", "only_untouched_exclusions", False]
+    assert (clean["roots"], clean["job_refs"], clean["multi_workspace_roots"]) == (3, 4, 1)
+    assert cohorts["delete", "other_pin", False]["roots"] == 5
+    assert cohorts["delete", "only_untouched_exclusions", True]["roots"] == 1
+    assert cohorts["delete", "unpinned", False]["roots"] == 10002
+    assert measured["candidate_family_rows"] == 4  # Three roots and one merged child.
+    # One body is job-only, one assessment-only, and one also belongs to an open version.
+    assert {(row["other_version"], row["workspace_ref"]): row["texts"]
+            for row in measured["compressed_texts"]} == {(False, True): 2, (True, False): 1}
 
 
 def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(rollback_database, monkeypatch):
