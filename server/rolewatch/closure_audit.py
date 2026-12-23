@@ -10,7 +10,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime, timedelta, UTC
 
-from . import discovery_store, source_http, store
+from . import discovery_store, index_text, source_http, store
 from .boards import ADAPTERS, url_identity_key, validate_source
 from .boards.common import exact_routes
 from .collector import collect, collect_boards
@@ -35,9 +35,9 @@ READ_BUCKET = f"""CASE WHEN p.feed_owned THEN 'file'
     WHEN s.last_complete_read > now() - interval '{int(FRESH_READ.total_seconds())} seconds' THEN 'fresh'
     WHEN s.last_complete_read IS NOT NULL THEN 'stale' ELSE 'never' END"""
 POSTING = """s.id AS source_id, s.kind, s.url AS source_url, s.employer AS name, s.aggregator,
-             p.opening_id, p.posting_key, v.posting->>'url' AS url"""
+             p.opening_id, p.posting_key, v.posting"""
 VERSION_JOIN = """JOIN rolewatch_index.sources s ON s.id=p.source_id
-    JOIN rolewatch_index.posting_versions v ON (v.opening_id,v.version)=(p.opening_id,p.version)"""
+    JOIN rolewatch_index.posting_versions v ON v.id=p.version_id"""
 
 
 def sample(conn):
@@ -81,7 +81,7 @@ def sample(conn):
         ) cell
         JOIN rolewatch_index.posting_presence p USING (source_id, posting_key) {VERSION_JOIN}
         WHERE cell.n <= %s""", (CLOSED_WITHIN, PER_CELL)).fetchall()
-    return [*inbox, *held_open, *closed]
+    return [row | {"url": index_text.unpack(conn, row.pop("posting")).get("url")} for row in (*inbox, *held_open, *closed)]
 
 
 def check(rows, check_cancelled):

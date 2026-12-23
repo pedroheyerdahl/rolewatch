@@ -410,7 +410,7 @@ before its first migration, since the application login cannot. The image must a
 provide `pg_trgm`, which a migration installs.
 
 The location check, the location keys and the embeddings each need something for every open posting. Triggers on
-`openings` and `version_board_facts` add an entry to `rolewatch_index.opening_work` for each of these jobs when an
+`openings` and `posting_versions` add an entry to `rolewatch_index.opening_work` for each of these jobs when an
 opening is added, reopened, closed or shows a new version. Each job reads only its own entries and deletes them once
 the work is saved, so a pass that is cut short resumes. When a job's rules, reader or model change, the revision it
 keeps in `opening_work_revisions` no longer matches and it queues every open posting once. Entries that stay for many
@@ -487,7 +487,7 @@ see the posting's own company name and coverage lookups don't find it by employe
 When a release changes how role or employer keys are read (`index_dedup.title_role`,
 `employer_names.employer_key`), openings signed under the old rule keep their old keys until
 they are signed again, so new openings miss them as duplicates. With the owner's
-approval, clear `signed_version` on the openings the change can affect, in ID
+approval, clear `signed_version_id` on the openings the change can affect, in ID
 ranges, outside crawl windows, and sign them right after with a one-off process
 running `index_dedup.sign_openings` (the worker alone signs about 1k a minute; until
 re-signed, a posting shows its own company and key). An opening whose key changes is
@@ -496,7 +496,7 @@ accent and `(K/M)` / `(m/v)` change (role keys with a non-ASCII letter or a lone
 or `v` word, which only an unstripped gender tag leaves):
 
 ```sql
-UPDATE rolewatch_index.openings SET signed_version=NULL
+UPDATE rolewatch_index.openings SET signed_version_id=NULL
 WHERE id >= :start AND id < :start + 50000 AND state<>'merged'
   AND (role_key ~ '[^[:ascii:]]' OR role_key ~ '(^| )[kv]( |$)');
 -- run once per range, :start = 0, 50000, ... up to max(id)
@@ -505,16 +505,25 @@ WHERE id >= :start AND id < :start + 50000 AND state<>'merged'
 ### Versioned index board facts
 
 The index version uses the publisher fields in `index_version.POSTING_VERSION_FIELDS`
-and the raw fields each board-facts mapping in `boards/facts.py` declares. Board facts
-live in `version_board_facts`, one row per version, apart from the posting payloads. A
-version without a row has no saved facts: a trimmed one, or one saved by a release that
-wrote elsewhere, which its next sighting fills.
+and the raw fields each board-facts mapping in `boards/facts.py` declares. `posting_versions`
+holds one row per version. The index's own rows point at its number, `id`; jobs and
+screenings name its digest, `version`. Zero stands for a version that is gone.
+
+`posting_versions.posting` and `.facts` are JSON compressed with zstd and the dictionaries in
+`text_dictionaries`, so SQL cannot read inside them. Python does:
+
+```sh
+python -c "from rolewatch import index_text, store
+with store.db(control=True) as conn:
+    row = conn.execute('SELECT posting,facts FROM rolewatch_index.posting_versions WHERE id=%s', (1,)).fetchone()
+    print(*(index_text.unpack(conn, row[column]) for column in ('posting', 'facts')), sep='\n')"
+```
 
 The reader's revision, `index_version.BOARD_FACTS_REVISION`, comes from the code of
 `index_version.READER_FILES`, without comments, docstrings or layout, so an edit needs no
 bump. The API and worker activate it at startup. When it changed, the worker reads every
 version again from its saved payload, in a process of its own, and writes only the facts
-that differ. `board_facts_reader.read_through` holds the version the pass
+that differ. `board_facts_reader.read_through` holds the number of the version the pass
 reached, so a deploy resumes it, and turns null at the end. The pass reads about
 1,200 versions a second on one core, so allow about an hour for 3.2 million, and it uses
 no source requests or paid reads. A version whose facts changed can get a new location
@@ -522,8 +531,8 @@ read key, so a paid location read of it repeats when a screening next reaches it
 the pass reaches a version, matching and screening use its saved facts, so search keeps
 its speed and a reader fix applies within the pass. New postings get the running reader's
 facts at once. Saved facts must therefore still validate after a change to their shape.
-Follow the pass with `SELECT read_through FROM rolewatch_index.board_facts_reader`: the
-versions are digests, so one starting with `8` is half way. Find its result in the worker log under `index_board_facts_refreshed`.
+Follow the pass with `SELECT read_through FROM rolewatch_index.board_facts_reader`
+against the highest `id`. Find its result in the worker log under `index_board_facts_refreshed`.
 
 The location keys used for matching follow the eligibility rules, the reader and the
 description steps. When one of those changes, the hourly facts selection computes every
@@ -591,6 +600,10 @@ pg_restore --data-only --schema=rolewatch_index --table=embeddings --exit-on-err
     --dbname="$DATABASE_URL" daily-7.dump
 psql "$DATABASE_URL" -c "DELETE FROM rolewatch_index.opening_work_revisions WHERE job='embeddings'"
 ```
+
+A Sunday archive from before migration 96 holds the digests as text. In a database restored at 96 or later, convert
+them before the `DELETE` (in an older one, the migration does):
+`UPDATE rolewatch_index.embeddings SET text_digest=decode(convert_from(text_digest,'UTF8'),'hex') WHERE length(text_digest)=64`.
 
 The pass buys only the embeddings added since Sunday, under $4 for the busiest week of December 2026 after the
 first import. Without Sunday's archive it buys them all, about $20.
@@ -805,15 +818,14 @@ would write about 9 GB to reclaim about 1 GB. A later table reload applies it.
 
 Closed openings are trimmed in steps so closed data levels off (`server/rolewatch/index_retention.py`). Matching reads
 only open openings, so a search embedding no open opening's current posting uses goes at once. At 14 days closed, an
-opening loses the versions no source shows, the saved description reads no kept posting shares, its raw board data and
-board facts, and its description past the 2,000-character excerpt dedup compares (`posting.trimmed='excerpt'`): the
+opening loses the versions no source shows, the saved description reads no kept posting shares, and its description past
+the 2,000-character excerpt dedup compares (`trimmed='excerpt'`): the
 version then points at the excerpt, stored as a text of its own. At 30 days, the end of dedup's window, the excerpt
 goes and a small record without text stays (`'record'`). At 90 days the opening, the openings merged into it, and every
 row naming them are deleted. Each run then deletes the description texts no version, workspace job or saved assessment input names any more. Never trimmed: an opening a workspace job
 links to, with its merged openings, and the postings the location benchmark's labels
 name (the worker image carries the labels for this). A posting read again under the same version gets its full text
-back. Saved reads are kept while any kept posting shares their text, through the `posting_versions_read_digest` index
-the embedding pass builds; retention waits for it.
+back. Saved reads are kept while any kept posting shares their text.
 
 A change to a step's prompt, reply or model gives it a new digest, and nothing reads the old digest's saved reads again
 unless `read_reuse.KEPT` carries them or their model reading still matches a current reading digest. Retention deletes

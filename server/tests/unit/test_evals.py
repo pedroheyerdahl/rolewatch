@@ -146,28 +146,31 @@ DECISION_POSTING = {"key": "web:1", "url": "https://example.test/jobs/1", "title
                     "description": "Build things.", "raw": {}}
 
 
+def packed(text):
+    return base64.b64encode(zstandard.ZstdCompressor().compress(text.encode())).decode()
+
+
 def decision_answers(monkeypatch, tmp_path):
     """Production rows for a private decision set under tmp_path, and the form reads it makes."""
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     posting = DECISION_POSTING
     bare = {**posting, "description": ""}
-    jobs = [{"id": "applied", "status": "Submitted", "posting": posting},
-            {"id": "declined", "status": "Decided not to apply", "posting": posting},
-            {"id": "gone", "status": "Submitted", "posting": bare},
-            {"id": "imported", "status": "Submitted", "posting": bare},
-            {"id": "undone", "status": "Decided not to apply", "posting": posting},
-            {"id": "unclear", "status": "Decided not to apply", "posting": posting},
-            {"id": "clear", "status": "Decided not to apply", "posting": posting},
-            {"id": "skills", "status": "Decided not to apply", "posting": posting}]
+    jobs = [{"id": "applied", "status": "Submitted", "posting": posting, "indexed": None},
+            {"id": "declined", "status": "Decided not to apply", "posting": posting, "indexed": None},
+            {"id": "gone", "status": "Submitted", "posting": bare, "indexed": None},
+            {"id": "imported", "status": "Submitted", "posting": bare, "indexed": None},
+            {"id": "undone", "status": "Decided not to apply", "posting": posting, "indexed": None},
+            {"id": "unclear", "status": "Decided not to apply", "posting": posting, "indexed": None},
+            {"id": "clear", "status": "Decided not to apply", "posting": posting, "indexed": None},
+            {"id": "skills", "status": "Decided not to apply", "posting": posting, "indexed": None}]
     answers = {decision_set.JOBS: jobs, decision_set.SCOPES: [{"id": "unclear", "scope": "unknown"}, {"id": "clear", "scope": "eligible"}],
                decision_set.REASONS: [{"id": "declined", "decision": 1, "reason": "local-employer"},
                                       {"id": "unclear", "decision": 2, "reason": "country-restriction"},
                                       {"id": "clear", "decision": 3, "reason": "country-restriction"},
                                       {"id": "skills", "decision": 4, "reason": "missing-skills"}],
                decision_set.DICTIONARIES: [],
-               decision_set.INDEXED: [{"id": "imported", "posting": {k: v for k, v in posting.items() if k != "description"},
-                                       "description": base64.b64encode(zstandard.ZstdCompressor().compress(
-                                           posting["description"].encode())).decode()}],
+               decision_set.INDEXED: [{"id": "imported", "description": packed(posting["description"]), "indexed": packed(
+                   json.dumps({k: v for k, v in posting.items() if k != "description"}))}],
                decision_set.PROFILE: [{"data": DEMO_PROFILE}]}
     monkeypatch.setattr(decision_set, "prod_rows", lambda query, _workspace: answers[query])
     monkeypatch.setattr(decision_set, "decided_jobs", lambda _workspace: answers[decision_set.JOBS])
