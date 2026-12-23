@@ -231,12 +231,13 @@ def job_choices(params, *, ordered: bool = False):
     review = params["queue"] == "review"
     group_key = REVIEW_GROUP_KEY if review else "j.id"
     review_join = REVIEW_AD_JOIN if review else ""
+    eligible = "review_ad.eligible" if review else "NULL::boolean"
     queue_filter = INBOX_FILTER if review else QUEUE_FILTERS[params["queue"]]
     return f"""
         entries AS (
             SELECT j.id, j.title, {group_key} AS group_key,
                 j.posting->>'application_url' IS NOT NULL AS can_apply,
-                ({LOCATION_SCOPE}='eligible') IS TRUE AS eligible,
+                {eligible} AS eligible,
                 CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
                      WHEN j.status='Submitted' THEN COALESCE(({POSTING_STATUS}), j.status)
