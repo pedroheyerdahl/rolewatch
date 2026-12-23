@@ -357,7 +357,6 @@ def posting_hosts(conn):
     # Streamed, since every open posting is decoded for its URL.
     hosts = {}
     with conn.cursor(name="posting_hosts") as cursor:
-        cursor.itersize = 5000
         for row in cursor.execute("""SELECT v.posting FROM rolewatch_index.openings o
                                      JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id
                                      WHERE o.state='open'"""):
