@@ -340,9 +340,19 @@ def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
     # An amount copied with its currency marker is still the amount the quote writes.
     (pay("Pay: USD 90,000 - 120,000 per year.", minimum="USD 90,000", maximum="USD 120,000", currency="USD"),
      {"minimum": Decimal(90000), "maximum": Decimal(120000), "currency": "USD", "period": "annual", "market": None}),
-    # A bare dollar sign reads as USD, and only an explicit marker verifies the period.
+    # A bare dollar sign reads as USD, with its period.
     (pay("Compensation: $5,000 - $7,000 per month.", minimum="5,000", maximum="7,000", currency="$"),
-     {"minimum": Decimal(5000), "maximum": Decimal(7000), "currency": "USD", "period": None, "market": None}),
+     {"minimum": Decimal(5000), "maximum": Decimal(7000), "currency": "USD", "period": "monthly", "market": None}),
+    (pay("$2.5K – $3K per month", minimum="2.5K", maximum="3K", currency="$"),
+     {"minimum": Decimal(2500), "maximum": Decimal(3000), "currency": "USD", "period": "monthly", "market": None}),
+    # A year or month beside an hourly rate, or beside an amount too small for it, is not the period of the pay.
+    (pay("Pay: $20-$22/hr plus annual bonus", minimum="20", maximum="22", currency="$"),
+     {"minimum": Decimal(20), "maximum": Decimal(22), "currency": "USD", "period": None, "market": None}),
+    (pay("Compensation $70-95 K / year.", minimum="70", maximum="95", currency="$"),
+     {"minimum": Decimal(70), "maximum": Decimal(95), "currency": "USD", "period": None, "market": None}),
+    # Without the market it names, the range may be another market's.
+    (pay("For US-based hires the range is $60,000 - $80,000 per year.", minimum="60,000", maximum="80,000", currency="$"),
+     {"minimum": Decimal(60000), "maximum": Decimal(80000), "currency": "USD", "period": None, "market": None}),
     # A market that code cannot map to countries leaves the range unverified.
     (pay("For hires in DACH the range is USD 60,000 - 80,000 per year.", minimum="60,000", maximum="80,000",
          currency="USD", market=["DACH"]),
@@ -374,7 +384,7 @@ def test_an_employment_type_and_a_payroll_claim_need_their_words_in_the_quote():
     (pay("Pay: USD 90,000 - 120,000 per year.", minimum="120,000", maximum="90,000", currency="USD"), None),
 ])
 def test_pay_keeps_the_period_only_when_code_finds_it_in_the_quote(claim, expected):
-    facts, dropped = description_facts.ground(empty_reading(pay=[claim]), POSTING["description"])
+    facts, dropped = description_facts.ground(empty_reading(pay=[claim]), claim["quote"])
     assert not dropped
     if expected is None:
         assert facts.pay.state == "unstated"

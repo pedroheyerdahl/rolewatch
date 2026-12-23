@@ -57,7 +57,7 @@ STEPS = {
         "description_facts.DETAIL_EFFORT",
         "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED", "description_facts.EMPLOYMENT_WORDS",
         "description_facts.PAYROLL_WORDS", "description_facts.PLACE_QUALIFIERS", "description_facts.LEVEL_WORDS",
-        "description_facts.HEADQUARTERS_WORDS",
+        "description_facts.HEADQUARTERS_WORDS", "description_facts.BARE_DOLLAR",
         "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
     "eligibility_research": (
@@ -136,8 +136,6 @@ SAVED_AS = {
     # Kosovo joined the countries. Grounding every saved read again for it would leave the index unread for a day.
     "c6f5f2e72c5e9237d69c461c632ae9137ac096b865d74891c525bb3438de66f5":  # description_location
         "a82dbf032997857ec5dc82f02bf58e79c5398d30baf535db865abb942448d238",
-    "f28ebbf60f61e0fc7b07b7ca630e6aaa9c9c0d76985fafc4e6d216a69ce76c12":  # description_facts
-        "87314e0f0019196349c14c9b31f4e8215090faa43a78fd4fb2841fbdf78f09ac",
     "04079f31f1047866a392371d9f9eeaca45fd646248e5428a66b9cbd7310e4924":  # research_facts
         "9f0c2c1f524acbc65e587c43de8350bdc4fbff58f32bc4457825d275fdc0150c",
 }
@@ -151,7 +149,7 @@ GROUNDING_REFS = frozenset({
     "description_facts.LABEL_WORDS", "description_facts.PART_QUALIFIERS",
     "description_facts.PLACE_QUALIFIERS", "description_facts.REQUIREMENT_WORDS", "description_facts.DECLINED",
     "description_facts.EMPLOYMENT_WORDS", "description_facts.PAYROLL_WORDS", "description_facts.LEVEL_WORDS",
-    "description_facts.HEADQUARTERS_WORDS",
+    "description_facts.HEADQUARTERS_WORDS", "description_facts.BARE_DOLLAR",
     "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
 })
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"

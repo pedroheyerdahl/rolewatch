@@ -17,6 +17,7 @@ from .boards.facts import PLACE_PIECE, located, names_mode
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
+from .description_facts import names_currency
 from .employer_names import employer_key
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
@@ -192,6 +193,12 @@ def applying_pay(facts, settings):
     return applying, caps
 
 
+def currency_caps(caps):
+    """The caps whose quote names the currency. A bare `$` may be a weaker dollar or peso, so its cap can only show
+    that a range is below the minimum, never that it reaches it."""
+    return [cap for claim, cap in caps if names_currency(claim.quote, claim.value.currency)]
+
+
 # How a quote words a pay period, in the site's languages. Display only: `check` trusts just the periods code verified.
 SHOWN_PERIODS = {period: re.compile(rf"\b(?:{adverbs})\b|(?:\b(?:per|an?|each|por|al)\s+|/\s*)(?:{nouns})\b", re.I)
                  for period, adverbs, nouns in (
@@ -237,7 +244,7 @@ def salary_minimum(facts, settings):
     # A range from a source that is not read yet, or whose quote failed, may apply and reach the minimum.
     if applying and len(below) == len(applying) and not pay.unread_cause:
         return below, []
-    if any(cap >= floor for _, cap in caps):
+    if any(cap >= floor for cap in currency_caps(caps)):
         return CLEAR
     # Another market, another currency or period, or an open range: shown, and unverified.
     return [], [inconclusive("salary_minimum", "pay", pay, pay.claims)]
@@ -247,7 +254,7 @@ def pay_fit(facts, settings, excluded_on):
     """The card's pay label. `salary_minimum` decides whether a range reaches the saved minimum."""
     if excluded_on == "salary_minimum":
         return "below_minimum"
-    if not (settings.pay_currency and applying_pay(facts, settings)[1]):
+    if not (settings.pay_currency and currency_caps(applying_pay(facts, settings)[1])):
         return "unknown"
     if not settings.salary_minimum:
         return "preferred_currency"

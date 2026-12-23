@@ -133,6 +133,10 @@ def test_one_pay_range_above_the_minimum_keeps_the_posting():
     assert decide(settings, pay=fact(pay(100000), pay(150000))).outcome == "continue"
 
 
+def quoted_pay(quote, minimum=None, maximum=None, **terms):
+    return claim({"minimum": minimum, "maximum": maximum, "currency": "USD", **terms}, "description", quote)
+
+
 @pytest.mark.parametrize(("settings", "pay_claims", "excluded_on", "label"), [
     ({}, [pay(150000)], None, "unknown"),
     ({"pay_currency": "USD"}, [pay(150000)], None, "preferred_currency"),
@@ -141,14 +145,18 @@ def test_one_pay_range_above_the_minimum_keeps_the_posting():
     ({"pay_currency": "USD", "salary_minimum": 120000, "pay_period": "monthly"}, [pay(10000, period="monthly")],
      None, "at_or_above_minimum"),
     ({"pay_currency": "USD", "salary_minimum": 120000}, [pay(100000)], "salary_minimum", "below_minimum"),
+    # A bare dollar sign may be a weaker dollar or peso: it can rule a range out, never confirm one.
+    ({"pay_currency": "USD", "salary_minimum": 120000},
+     [quoted_pay("$2.5K – $3K per month", 2500, 3000, period="monthly"), pay(3000, period="monthly")],
+     "salary_minimum", "below_minimum"),
+    ({"pay_currency": "USD", "salary_minimum": 120000}, [quoted_pay("$30,000 per month", maximum=30000, period="monthly")],
+     None, "unknown"),
+    ({"pay_currency": "USD"}, [quoted_pay("$30,000 per month", maximum=30000, period="monthly")], None, "unknown"),
 ])
 def test_the_card_pay_label_uses_the_yearly_floor(settings, pay_claims, excluded_on, label):
-    facts = PostingFacts.model_validate({"pay": fact(*pay_claims)})
-    assert pay_fit(facts, Settings(residence="BR", **settings), excluded_on) == label
-
-
-def quoted_pay(quote, minimum=None, maximum=None, **terms):
-    return claim({"minimum": minimum, "maximum": maximum, "currency": "USD", **terms}, "description", quote)
+    facts, settings = PostingFacts.model_validate({"pay": fact(*pay_claims)}), Settings(residence="BR", **settings)
+    assert check(facts, settings).criterion == excluded_on
+    assert pay_fit(facts, settings, excluded_on) == label
 
 
 @pytest.mark.parametrize(("pay_claims", "shown"), [
