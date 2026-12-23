@@ -291,14 +291,17 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
     ...pollingJob,
     id: 'other-role',
     title: 'Analytics Engineer',
-    company: 'Other employer',
+    company: pollingJob.company,
   };
+  const alias = { ...pollingJob, id: 'alias', title: 'Platform Engineer', company: 'Example LLC' };
   let avoided = false;
   await mockMatching(page);
   const refresh = Promise.withResolvers<void>();
   await page.route('**/api/jobs/browse?*', async (route) => {
     if (avoided) await refresh.promise;
-    await route.fulfill({ json: browseResponse(avoided ? [otherRole] : [pollingJob, otherRole]) });
+    await route.fulfill({
+      json: browseResponse(avoided ? [otherRole] : [pollingJob, otherRole, alias]),
+    });
   });
   for (const job of [pollingJob, otherRole]) {
     await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
@@ -353,12 +356,12 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
     await expect(
       page.getByRole('status').filter({ hasText: 'Jobs from Example are now hidden' }),
     ).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: /Analytics Engineer.*Other employer/ }),
-    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /Analytics Engineer.*Example/ })).toBeVisible();
   } finally {
     refresh.resolve();
   }
+
+  await expect(page.getByRole('button', { name: /Platform Engineer.*Example LLC/ })).toHaveCount(0);
 
   for (const [queue, status] of [
     ['applications', 'Submitted'],
@@ -615,7 +618,16 @@ test('asks about reusable experience only in the job details', async ({ page }) 
     quote: 'Production APIs are required.',
   };
   let answered = false;
-  await mockMatching(page);
+  const matchingRefreshStarted = Promise.withResolvers<void>();
+  const releaseMatching = Promise.withResolvers<void>();
+  await page.route('**/api/matching/visit', (route) => route.fulfill({ json: {} }));
+  await page.route('**/api/matching', async (route) => {
+    if (answered) {
+      matchingRefreshStarted.resolve();
+      await releaseMatching.promise;
+    }
+    await route.fulfill({ json: matchingStatus(false) });
+  });
   await mockBrowse(page, () => [job]);
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({ json: { ...job, profile_question: answered ? null : question } }),
@@ -634,9 +646,15 @@ test('asks about reusable experience only in the job details', async ({ page }) 
     name: 'Do you have experience with maintaining production APIs?',
   });
   await expect(prompt).toBeVisible();
-  await prompt.getByRole('button', { name: 'No', exact: true }).click();
-  await expect(detail.getByText('Profile updated')).toBeVisible();
-  await expect(prompt).toHaveCount(0);
+  try {
+    await prompt.getByRole('button', { name: 'No', exact: true }).click();
+    await matchingRefreshStarted.promise;
+    await expect(detail.getByText('Profile updated')).toBeVisible();
+    await expect(prompt).toHaveCount(0);
+    await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+  } finally {
+    releaseMatching.resolve();
+  }
 });
 
 test('a job being checked again says its result is the previous one', async ({ page }) => {

@@ -12,7 +12,7 @@ import {
   type ApplicationStatus,
 } from '../lib/job-status';
 import { matchingQuery } from '../lib/matching';
-import type { JobBrowse, JobDetail, JobRow } from '../lib/types';
+import type { JobBrowse, JobDetail } from '../lib/types';
 import type { JOB_VIEWS } from './workspace-sidebar';
 
 export type JobSelection = { viewKey: string; id: string; cardId?: string } | null;
@@ -87,14 +87,12 @@ export function useJobActions({
   queue,
   viewKey,
   browseQueryKey,
-  jobs,
   activeSelection,
   setSelection,
 }: {
   queue: keyof typeof JOB_VIEWS;
   viewKey: string;
   browseQueryKey: string[];
-  jobs: JobRow[] | null;
   activeSelection: JobSelection;
   setSelection: Dispatch<SetStateAction<JobSelection>>;
 }) {
@@ -106,7 +104,7 @@ export function useJobActions({
   const refreshJobs = useCallback(
     (...keys: string[][]) => {
       void invalidateJobs(queryClient);
-      for (const queryKey of keys) void refreshQueries(queryClient, queryKey);
+      return Promise.all(keys.map((queryKey) => refreshQueries(queryClient, queryKey)));
     },
     [queryClient],
   );
@@ -143,24 +141,20 @@ export function useJobActions({
       await queryClient.invalidateQueries({ queryKey: matchingQuery.queryKey });
     });
 
-  async function updateBrowseJobs(update: (jobs: JobRow[]) => JobRow[]) {
+  // Remove only the card we know left this queue. The refresh resolves its alternatives and other rows.
+  async function removeFromQueue(id: string) {
+    const rowId = activeSelection?.id === id ? selectedCardId(activeSelection) : id;
     await queryClient.cancelQueries({ queryKey: browseQueryKey, exact: true });
     queryClient.setQueryData<JobBrowse>(
       browseQueryKey,
-      (current) => current && { ...current, jobs: update(current.jobs) },
+      (current) => current && { ...current, jobs: current.jobs.filter((row) => row.id !== rowId) },
     );
-  }
-
-  async function removeFromQueue(id: string) {
-    const rowId = activeSelection?.id === id ? selectedCardId(activeSelection) : id;
-    await updateBrowseJobs((rows) => rows.filter((row) => row.id !== rowId));
     setSelection((current) =>
       current?.viewKey === viewKey && selectedCardId(current) === rowId ? null : current,
     );
   }
 
-  /** Saves an application change, then patches the cached job and queue to match. */
-  async function patchApplication(
+  function saveApplication(
     id: string,
     update: {
       status: ApplicationStatus;
@@ -169,41 +163,7 @@ export function useJobActions({
       closed_at_stage?: ApplicationStage | null;
     },
   ) {
-    const { event_id } = await send<{ event_id?: number | null }>(
-      `jobs/${id}/application`,
-      'PATCH',
-      update,
-    );
-    const { status, closed_at_stage } = update;
-    const jobKey = ['job', id];
-    await queryClient.cancelQueries({ queryKey: jobKey });
-    const cached = {
-      status,
-      ...(closed_at_stage !== undefined && { closed_at_stage }),
-    };
-    queryClient.setQueryData<JobDetail>(
-      jobKey,
-      (job) =>
-        job && {
-          ...job,
-          ...cached,
-          ...(status === NOT_APPLIED &&
-            job.status !== NOT_APPLIED && {
-              posting_clicked_at: null,
-              application_prompt_dismissed: false,
-            }),
-          ...(event_id !== undefined && { application_event_id: event_id }),
-        },
-    );
-    const changesQueue = queue === 'applications' ? status === NOT_APPLIED : status !== NOT_APPLIED;
-    if (changesQueue) {
-      await removeFromQueue(id);
-    } else {
-      await updateBrowseJobs((rows) =>
-        rows.map((job) => (job.id === id ? { ...job, ...cached } : job)),
-      );
-    }
-    return event_id;
+    return send<{ event_id?: number | null }>(`jobs/${id}/application`, 'PATCH', update);
   }
 
   const review = (job: JobDetail, decision: ReviewDecision) =>
@@ -211,22 +171,16 @@ export function useJobActions({
       target: job.id,
       jobAction: decision,
       perform: async () => {
-        const jobKey = ['job', job.id];
         try {
           await send(`jobs/${job.id}/review`, 'POST', {
             decision,
             version: job.version,
           });
-          await queryClient.cancelQueries({ queryKey: jobKey });
-          queryClient.setQueryData<JobDetail>(
-            jobKey,
-            (current) => current && { ...current, profile_question: null },
-          );
           setNotice({ message: 'Profile updated', jobId: job.id, recoverFocus: true });
-          await queryClient.invalidateQueries({ queryKey: ['profile'] });
+          void queryClient.invalidateQueries({ queryKey: ['profile'] });
         } finally {
-          refreshJobs(matchingQuery.queryKey);
-          await refreshQueries(queryClient, jobKey);
+          await refreshJob(job.id);
+          void refreshQueries(queryClient, matchingQuery.queryKey);
         }
       },
     });
@@ -240,13 +194,20 @@ export function useJobActions({
       target: job.id,
       jobAction: 'application',
       perform: async (recoverFocus) => {
+        const leavesQueue =
+          queue === 'applications' ? status === NOT_APPLIED : status !== NOT_APPLIED;
+        let removed = false;
         try {
-          const event_id = await patchApplication(job.id, {
+          const { event_id } = await saveApplication(job.id, {
             status,
             expected_status: job.status,
             closed_at_stage: closedAtStage,
             expected_event_id: job.application_event_id,
           });
+          if (leavesQueue) {
+            await removeFromQueue(job.id);
+            removed = true;
+          }
           setNotice({
             jobId: job.id,
             message:
@@ -258,7 +219,8 @@ export function useJobActions({
                 : undefined,
           });
         } finally {
-          refreshJob(job.id);
+          const refreshed = refreshJob(job.id);
+          if (!removed) await refreshed;
         }
       },
     });
@@ -280,17 +242,7 @@ export function useJobActions({
         }
         await send('companies/block', 'PUT', { name: job.company, blocked: true });
         const hidesJobs = queue === 'review' || queue === 'screened_out';
-        if (hidesJobs) {
-          const employer = job.company.trim().toLowerCase();
-          const matches = (row: JobRow) => row.company.trim().toLowerCase() === employer;
-          await updateBrowseJobs((rows) => rows.filter((row) => !matches(row)));
-          setSelection((current) =>
-            current?.viewKey === viewKey &&
-            jobs?.some((row) => row.id === selectedCardId(current) && matches(row))
-              ? null
-              : current,
-          );
-        }
+        if (hidesJobs) await removeFromQueue(job.id);
         refreshJobs(['companies']);
         setNotice({
           jobId: hidesJobs ? undefined : job.id,
@@ -340,7 +292,7 @@ export function useJobActions({
             decision_id: undo.eventId,
           });
         } else {
-          await patchApplication(undo.id, {
+          await saveApplication(undo.id, {
             status: NOT_APPLIED,
             expected_status: SUBMITTED,
             expected_event_id: undo.eventId,

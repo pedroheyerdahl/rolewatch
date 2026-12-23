@@ -262,7 +262,7 @@ export function SelectedJob({
       </div>
       {job ? (
         <div className="job-detail-content" inert={isPlaceholderData}>
-          <JobPanel key={job.id} job={job} {...controls} />
+          <JobPanel key={job.id} job={job} {...controls} busy={busy || !!error} />
         </div>
       ) : (
         !error && <p role="status">{t('Loading job details…')}</p>
