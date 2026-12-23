@@ -323,6 +323,7 @@ CHILE_OFFICE = option("hybrid", quote="Santiago, Chile", hiring_area=["CL"], wor
     ([option(None, hiring_area=["SG"]), option(None, worksites=["Austin, TX"]), option("remote")], "continue"),
     # A remote option the board lists itself stays apart from its office.
     ([CHILE_OFFICE, option("remote", quote="Remote")], "continue"),
+    ([CHILE_OFFICE, option("remote", quote="[Remote - Brazil Only] Developer", uncertain=True)], "continue"),
     ([CHILE_OFFICE, option("remote", quote="Hybrid / Santiago, Chile / Fully Remote elsewhere")], "continue"),
     # One the description mentions, or the reader took from the office's own label, is worked from that country.
     ([CHILE_OFFICE, option("remote", "description", "Flexible / Hybrid / Remote")], "excluded"),

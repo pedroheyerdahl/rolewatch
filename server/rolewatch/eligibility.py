@@ -361,12 +361,11 @@ def supporting_places(group, options):
     a mode the description mentions, whatever mode the board gives that place: "Hybrid, Pune" beside "Flexible / Hybrid
     / Remote" is a job in India, not also a remote job without borders. An option the board itself lists, as `Remote`
     beside `Santiago`, one with its own site, one with a time-zone boundary and an uncertain one stay independent."""
-    board = [claim for claim in options if claim.source == "board_field"]
-    offices = [claim for claim in board if claim.value.mode in ("hybrid", "onsite") and claim.value.worksites]
+    offices = {claim.quote for claim in options if claim.source == "board_field"
+               and claim.value.mode in ("hybrid", "onsite") and claim.value.worksites}
     # A remote option read from the office's own label is the board's only when the label says so in words.
-    listed = any(claim in board and claim.value.mode == "remote"
-                 and (names_mode(claim.quote) or all(claim.quote != office.quote for office in offices))
-                 for claim in group)
+    listed = any(claim.source == "board_field" and claim.value.mode == "remote"
+                 and (names_mode(claim.quote) or claim.quote not in offices) for claim in group)
     # A board city without a mode is only an office when the description says so on its own.
     office_sites = {site_city(site) for c in options if c.source == "description"
                     and c.value.mode in ("onsite", "hybrid") for site in c.value.worksites}
@@ -379,9 +378,9 @@ def supporting_places(group, options):
             if option.worksite_countries and not option.hiring_area:
                 continue
             places.append(claim)
-        elif claim not in board or not option.worksites:
+        elif claim.source != "board_field" or not option.worksites:
             continue
-        elif claim in offices and claim not in group and not listed:
+        elif option.mode != "remote" and not listed:
             places.append(claim)
         if not (option.worksite_countries if option.worksites else option.hiring_area):
             return []
