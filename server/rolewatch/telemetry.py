@@ -65,6 +65,10 @@ def context(**fields):
         _context.reset(token)
 
 
+def error_detail(exc):
+    return f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}"
+
+
 def failure_reason(exc):
     # Provider wrappers preserve a useful type and status in their direct cause.
     if exc.__cause__ is not None:

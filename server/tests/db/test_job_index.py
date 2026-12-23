@@ -23,7 +23,7 @@ from rolewatch import (ai_steps, api, api_profile, closure_audit, description_fa
                        read_reuse, screening_runs, source_http, stops, store, workspace_store)
 from rolewatch.ai_steps import digests
 from rolewatch.boards import ats_lead
-from rolewatch.collector import PartialBoardRead, collect
+from rolewatch.collector import BoardRead, PartialBoardRead, collect
 from rolewatch.config import INDEX_SUBJECT, INDEX_WORKSPACE_ID, LOCAL_WORKSPACE_ID
 from rolewatch.evals.targets import screening
 from rolewatch.index_match import ensure_search_indexes
@@ -401,7 +401,6 @@ def test_an_ending_worker_stops_its_reads_in_flight_and_the_next_worker_rereads_
     def end_during_read(source, **options):
         if source["url"] != BOARD:
             return read_source(source, **options)
-        options["outcomes"].setdefault("started", datetime.now(UTC))
         (store.drain_worker if ending == "deploy" else fail)()  # The worker ends while it reads Acme.
         try:
             source_http.check_stopped(BOARD)
@@ -428,7 +427,8 @@ def test_an_ending_worker_stops_its_reads_in_flight_and_the_next_worker_rereads_
     assert run["state"] == "complete"
 
 
-def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over_at_the_next_slot(boards, monkeypatch):
+@pytest.mark.parametrize("has_details", [True, False], ids=["partial-board", "before-first-posting"])
+def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over_at_the_next_slot(boards, monkeypatch, has_details):
     sites = [f"https://t{number}.wd1.myworkdayjobs.com/wday/cxs/t{number}/Careers/jobs" for number in range(4)]
     with store.db(control=True) as conn:
         for number, url in enumerate(sites):
@@ -444,12 +444,14 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
     boards.rows[BOARD] = [listing(1)]
     fetched = collect({"kind": "greenhouse", "url": BOARD, "name": "Acme"})
 
-    def read(source, *, outcomes):
-        outcomes.setdefault("started", datetime.now(UTC))
+    def read(source, *, read):
         reads.append(source["url"])
         if sum(url in sites for url in reads) == hand_over_after[0]:
             due[0] += timedelta(hours=12)  # The next slot comes during this read, which keeps what it fetched.
-            raise PartialBoardRead(fetched, source_http.ReadStopped(source["url"]))
+            stopped = source_http.ReadStopped(source["url"])
+            if has_details:
+                raise PartialBoardRead(fetched, stopped)
+            raise stopped
         return []
 
     monkeypatch.setattr(index_sources, "due_slot", lambda now: due[0])
@@ -460,10 +462,12 @@ def test_workday_and_slow_sites_read_in_rolling_runs_of_their_own_that_hand_over
     index_crawl.crawl_tick(uuid4(), "workday")
     assert reads == [sites[1]]
     run, = index_rows("SELECT * FROM rolewatch_index.crawl_runs WHERE scope='workday'")
-    assert run["state"] == "complete" and (run["summary"]["left_unread"], run["summary"]["failed_sources"]) == (2, 0)
+    assert run["state"] == "complete"
+    assert run["summary"]["left_unread"] == (2 if has_details else 3)
+    assert run["summary"].get("failed_sources", 0) == 0
     # The cut-short read saved what it fetched, and records no step, so it counts as no read of its site.
     assert index_rows("SELECT * FROM rolewatch_index.crawl_steps") == []
-    assert openings() == {"Engineer 1": "open"}
+    assert openings() == ({"Engineer 1": "open"} if has_details else {})
     assert index_rows("SELECT consecutive_failures FROM rolewatch_index.sources WHERE id=%s", ids[sites[1]]) == [
         {"consecutive_failures": 0}]
     # The boards run reads the boards, and the slow sites run the sites that read every posting's page.
@@ -1176,14 +1180,15 @@ LINKS = """SELECT o.state,ARRAY(SELECT DISTINCT source_id FROM rolewatch_index.p
 def test_a_read_that_merges_two_openings_links_only_the_surviving_one(boards):
     sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     run = claim(SLOT)
-    index_store.record_source_read(run, {"id": sources[BOARD], "kind": "greenhouse"}, [index_posting(1)], complete=True)
-    index_store.record_source_read(run, {"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(2)], complete=True)
+    index_store.record_source_read(run, BoardRead({"id": sources[BOARD], "kind": "greenhouse"}, [index_posting(1)]))
+    index_store.record_source_read(run,
+        BoardRead({"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(2)]))
     with store.db(control=True) as conn:
         index_sources.finish_crawl(conn, run, "complete")
     # The first posting reaches the second opening, then the next one bridges both openings.
     bridge = index_posting(6, url=index_posting(1)["url"], application_url=index_posting(2)["url"])
-    index_store.record_source_read(claim(SLOT + timedelta(hours=12)), {"id": sources[BOARD], "kind": "greenhouse"},
-                                   [index_posting(5, url=index_posting(2)["url"]), bridge], complete=True)
+    index_store.record_source_read(claim(SLOT + timedelta(hours=12)),
+        BoardRead({"id": sources[BOARD], "kind": "greenhouse"}, [index_posting(5, url=index_posting(2)["url"]), bridge]))
     assert index_rows(f"{LINKS} ORDER BY o.id") == [{"state": "open", "sources": sorted(sources.values())}, {"state": "merged", "sources": []}]
     merged, = index_rows("SELECT id FROM rolewatch_index.openings WHERE state='merged'")
     with store.db(control=True) as conn:
@@ -1197,8 +1202,9 @@ def test_a_posting_confirmed_gone_closes_even_when_the_read_is_held_or_partial(b
     sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     board = {"id": sources[BOARD], "kind": "greenhouse"}
     run = claim(SLOT)
-    index_store.record_source_read(run, board, [index_posting(n) for n in (1, 2, 3)], complete=True)
-    index_store.record_source_read(run, {"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(4)], complete=True)
+    index_store.record_source_read(run, BoardRead(board, [index_posting(n) for n in (1, 2, 3)]))
+    index_store.record_source_read(run,
+        BoardRead({"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(4)]))
     opening = {row["posting_key"]: row["opening_id"] for row in index_rows(
         "SELECT posting_key,opening_id FROM rolewatch_index.posting_presence")}
     with store.db(control=True) as conn:
@@ -1207,7 +1213,7 @@ def test_a_posting_confirmed_gone_closes_even_when_the_read_is_held_or_partial(b
     # A read listing nothing is held, but the two postings whose pages are gone still close. The merged opening
     # stays open, since the other board still lists it.
     run = claim(SLOT + timedelta(hours=12))
-    step = index_store.record_source_read(run, board, [], complete=True, gone=["custom:2", "custom:3"])
+    step = index_store.record_source_read(run, BoardRead(board, [], gone={"custom:2", "custom:3"}))
     assert (step["held_for_review"], step["closed"]) == (True, 1)
     with store.db(control=True) as conn:
         index_sources.finish_crawl(conn, run, "complete")
@@ -1217,7 +1223,8 @@ def test_a_posting_confirmed_gone_closes_even_when_the_read_is_held_or_partial(b
                                                    [opening[f"custom:{n}"] for n in (1, 2, 3)])]
     assert states() == ["open", "closed", "open"]
     # A partial read closes a posting confirmed gone too.
-    index_store.record_source_read(claim(SLOT + timedelta(hours=24)), board, [], complete=False, gone=["custom:1"])
+    index_store.record_source_read(claim(SLOT + timedelta(hours=24)),
+        BoardRead(board, [], failure=TimeoutError(), gone={"custom:1"}))
     assert states() == ["closed", "closed", "open"]
 
 
@@ -1225,14 +1232,16 @@ def test_unmerge_uses_latest_requisition_presence_after_a_complete_read(boards):
     sources = {row["url"]: row["id"] for row in index_rows("SELECT id,url FROM rolewatch_index.sources")}
     source = sources[BOARD]
     run = claim(SLOT)
-    index_store.record_source_read(run, {"id": source, "kind": "greenhouse"}, [index_posting(1), index_posting(2)], complete=True)
-    index_store.record_source_read(run, {"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(3)], complete=True)
+    index_store.record_source_read(run,
+        BoardRead({"id": source, "kind": "greenhouse"}, [index_posting(1), index_posting(2)]))
+    index_store.record_source_read(run,
+        BoardRead({"id": sources[OTHER_BOARD], "kind": "greenhouse"}, [index_posting(3)]))
     with store.db(control=True) as conn:
         ids = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_index.openings ORDER BY id")]
         assert index_openings.merge_openings(conn, ids[1], ids[0], "model", {})
         index_sources.finish_crawl(conn, run, "complete")
     run = claim(SLOT + timedelta(hours=12))
-    index_store.record_source_read(run, {"id": source, "kind": "greenhouse"}, [index_posting(1)], complete=True)
+    index_store.record_source_read(run, BoardRead({"id": source, "kind": "greenhouse"}, [index_posting(1)]))
     with store.db(control=True) as conn:
         assert list(index_store.known_postings(conn, {"id": source, "kind": "greenhouse"})) == ["custom:1"]
         assert index_openings.unmerge_opening(conn, ids[1])
@@ -1247,7 +1256,7 @@ def test_an_unchanged_copy_seen_again_shows_and_an_older_read_never_overwrites_a
 
     def read(source, postings, **options):
         run = claim(SLOT + timedelta(hours=next(crawls)))
-        step = index_store.record_source_read(run, source, postings, complete=True, **options)
+        step = index_store.record_source_read(run, BoardRead(source, postings, **options))
         with store.db(control=True) as conn:
             index_sources.finish_crawl(conn, run, "complete")
         return step

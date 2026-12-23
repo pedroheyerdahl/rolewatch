@@ -3,6 +3,7 @@ from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, UTC
 from time import monotonic
+from urllib.error import HTTPError
 
 from psycopg.errors import DeadlockDetected
 from psycopg.types.json import Jsonb
@@ -12,7 +13,7 @@ from . import content_hash, description_facts, index_text, index_version
 from .index_text import MAX_DESCRIPTION_CHARS
 from .job_store import WORKDAY_PAGE, identity_keys, request_workday_pages
 from .store import check_worker_stopping, db
-from .telemetry import event
+from .telemetry import error_detail, event
 from .discovery_store import discovery_exact_presence, record_discovery_exact_checks
 from .index_openings import merge_openings, page_identity_keys, posting_identity_keys, published_time, refresh_openings
 from .index_sources import SOURCE_FAILURE_LIMIT, check_crawl_claim, register_source
@@ -882,21 +883,19 @@ def _board_presence(conn, source, started, complete):
             {row["posting_key"] for row in rows if row["protected"]})
 
 
-def record_source_read(run, source, postings, *, complete, started=None, error=None, duration_ms=None, gone=(),
-                       without_posting=(), retry=(), fetched=None, stopped=False, board_gone=False):
-    """Save one source read of a crawl and its step in one transaction.
-
-    started is when the read began, now when not given. A scheduled and a subset run can read one board at once, so
-    a read that began before the read this board last saved is not saved: it would replace newer postings with
-    older ones.
-    gone holds the keys of postings whose own page the read found gone, and without_posting the listed pages it
-    found no posting on, retry the new pages whose read failed in passing, and fetched the keys of the postings whose details it fetched. A stopped read ended as its
-    run stopped, so it records no step and counts as no failure of its source. board_gone says the provider answered
-    that the board itself no longer exists."""
+def record_source_read(run, board):
+    """Save the read and its step atomically. A newer read supersedes an older one of the same source."""
+    source, postings, complete = board.source, board.postings, board.complete
+    fetched = board.fetched.keys() if board.fetched is not None else None
+    failure = board.failure
+    error = error_detail(failure) if failure is not None else None
+    # A feed answering gone means our URL is stale, so it says nothing about the ads.
+    board_gone = (not (postings or board.gone) and source["kind"] not in FEEDS
+                  and isinstance(failure, HTTPError) and failure.code in (404, 410))
     write_started = monotonic()
 
     def save(conn):
-        closed, held, skipped = 0, False, set(without_posting)
+        closed, held, skipped = 0, False, board.without_posting.copy()
         protected = set()
         empty = {"seen": 0, "new_openings": 0, "new_versions": 0, "closed": 0, "feed_leads": 0, "new_sources": 0}
         with _crawl_write_phase(source, "claim_source"):
@@ -905,24 +904,24 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
                                WHERE id=%(id)s AND state<>'retired' AND (read_started_at IS NULL
                                                     OR read_started_at<COALESCE(%(started)s,clock_timestamp()))
                                RETURNING read_started_at,last_complete_read,pending_closure""",
-                            {"started": started, "complete": complete, "id": source["id"]}).fetchone()
+                            {"started": board.started, "complete": complete, "id": source["id"]}).fetchone()
         if not read:
             step = {"state": "complete", **empty}
-            if not stopped:
-                _record_step(conn, run, source, step, "Superseded by a newer read of this source", duration_ms,
+            if not board.stopped:
+                _record_step(conn, run, source, step, "Superseded by a newer read of this source", board.duration_ms,
                              round((monotonic() - write_started) * 1000))
             return {**step, "held_for_review": False}
         if source.get("aggregator"):
             with _crawl_write_phase(source, "save_leads"):
-                keys, confirmed_gone = save_leads(conn, source["id"], postings, gone, fetched)
+                keys, confirmed_gone = save_leads(conn, source["id"], postings, board.gone, fetched)
             # A gone lead's page stays skipped like any page without a posting, so no later read revives it.
-            skipped = {*without_posting, *confirmed_gone}
+            skipped = board.without_posting | confirmed_gone
             seen, counts = len(keys), Counter(new_openings=0, new_versions=0, feed_leads=0, new_sources=0)
         else:
             listed, protected = _board_presence(conn, source, read["read_started_at"], complete)
             accepted = [posting for posting in postings if posting["key"] not in protected] if protected else postings
             keys = [posting["key"] for posting in accepted]
-            gone_keys = set(gone) - protected
+            gone_keys = board.gone - protected
             fresh = set(fetched) - protected if protected and fetched is not None else fetched
             with _crawl_write_phase(source, "save_postings"):
                 present, changed, leads, counts = _save_postings(conn, source, accepted, fresh)
@@ -937,20 +936,20 @@ def record_source_read(run, source, postings, *, complete, started=None, error=N
             with _crawl_write_phase(source, "refresh_openings"):
                 refresh_openings(conn, sorted(changed))
             seen = len(present)
-        _record_pages_without_posting(conn, source["id"], skipped - protected, keys, set(retry) - protected)
+        _record_pages_without_posting(conn, source["id"], skipped - protected, keys, board.retry - protected)
         if complete:
             if source.get("discovery_exact"):
-                record_discovery_exact_checks(conn, source["id"], keys, retry, gone_keys)
+                record_discovery_exact_checks(conn, source["id"], keys, board.retry, gone_keys)
             _completed(conn, source["id"], datetime.now(UTC), seen)
             _resume(conn, source["id"])
         step = {"state": "complete" if complete else "partial" if seen else "error", "seen": seen, **counts,
                 "closed": closed}
-        if stopped:
+        if board.stopped:
             # No step, so a run the worker's drain stopped reads the source again, reusing the details saved here.
             check_crawl_claim(conn, run, lock=True)
             return {**step, "held_for_review": held}
         with _crawl_write_phase(source, "record_step"):
-            _record_step(conn, run, source, step, error, duration_ms, round((monotonic() - write_started) * 1000),
+            _record_step(conn, run, source, step, error, board.duration_ms, round((monotonic() - write_started) * 1000),
                          board_gone=board_gone)
         return {**step, "held_for_review": held}
 

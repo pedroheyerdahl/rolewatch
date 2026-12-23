@@ -8,20 +8,19 @@ from itertools import takewhile
 from queue import Full, Queue
 from threading import BoundedSemaphore, Event
 from time import monotonic
-from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 import psycopg
 
 from . import discovery_store, index_coverage, index_match, index_sources, index_store, paid_usage, source_http, store
-from .boards import ADAPTERS, DETAIL_BOARDS, FEEDS, ats_lead, feeds, workday
+from .boards import ADAPTERS, DETAIL_BOARDS, ats_lead, feeds, workday
 from .boards.facts import board_facts
 from .boards.common import opening_path, url_parts
-from .collector import DetailHistory, PartialBoardRead, collect, collect_boards, collect_changes, normalize_board_rows
+from .collector import BoardRead, DetailHistory, collect, collect_boards, collect_changes, normalize_board_rows
 from .config import model_configured
 from .index_text import MAX_DESCRIPTION_CHARS
 from .store import bind_connection_pool, connection_pool, db
-from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
+from .telemetry import error_detail, event, failure_reason
 
 # How often a run's reads recheck that the run still holds its claim. Workday reads can wait minutes for a resting lane.
 CLAIM_CHECK_SECONDS = 5
@@ -50,20 +49,8 @@ INDEX_WRITERS = 4
 _known_reads = BoundedSemaphore(4)
 
 
-def _record_fetched(outcomes, postings, known):
-    """Record fetched posting keys across attempts and return the count for this attempt."""
-    fetched = {posting["key"]: posting for posting in postings if known.get(posting["key"]) is not posting}
-    outcomes.setdefault("fetched", {}).update(fetched)
-    return len(fetched)
-
-
-def read_source(source, *, outcomes):
-    """Read one board completely, through the crawl's per-host request slots.
-
-    A detail board reads details only for requisitions the index lacks and known ones due a reread, and outcomes
-    collects when the read began, the pages it found without a posting and the detail reads it made."""
-    # A throttled board is read again later, and keeps the start of its first read.
-    outcomes.setdefault("started", datetime.now(UTC))
+def read_source(source, *, read):
+    """Read a source with its saved postings and detail refresh rule."""
     if source.get("discovery_exact"):
         postings = collect(source)
         with _known_reads, db(control=True) as conn:
@@ -73,11 +60,11 @@ def read_source(source, *, outcomes):
             try:
                 raw = feeds.ashby_exact(source["url"], key.rsplit(":", 1)[-1])
             except (OSError, ValueError) as error:
-                outcomes.setdefault("retry", set()).add(key)
+                read.retry.add(key)
                 event("discovery_exact_read_failed", level="warn", reason=failure_reason(error))
                 continue
             if raw is None:
-                outcomes.setdefault("gone", set()).add(key)
+                read.gone.add(key)
             else:
                 postings.extend(normalize_board_rows(source, [raw]))
         return postings
@@ -91,13 +78,7 @@ def read_source(source, *, outcomes):
     expired = ADAPTERS[source["kind"]].expired
     refresh = lambda key: key in due or (key in known and expired(known[key]["raw"]))
 
-    try:
-        postings = collect(source, history=DetailHistory(known, refresh, pages), outcomes=outcomes)
-    except PartialBoardRead as failure:
-        outcomes["detail_reads"] = _record_fetched(outcomes, failure.postings, known)
-        raise
-    outcomes["detail_reads"] = _record_fetched(outcomes, postings, known)
-    return postings
+    return collect(source, history=DetailHistory(known, refresh, pages), read=read)
 
 
 def lanes(sources):
@@ -120,7 +101,7 @@ def lanes(sources):
     return groups
 
 
-def read_lanes(sources, outcomes, check_cancelled, *, stop_when=None, rolling=False):  # noqa: C901
+def read_lanes(sources, check_cancelled, *, stop_when=None, rolling=False):  # noqa: C901
     """Read every board source in its lane, yielding results as they finish.
 
     Once stop_when() is true, lanes start no new reads, and reads in flight end as partial reads. A rolling run's
@@ -143,7 +124,7 @@ def read_lanes(sources, outcomes, check_cancelled, *, stop_when=None, rolling=Fa
                     raise CancelledError from None
 
     def produce(sources, concurrency):
-        checks = ((source, {"outcomes": outcomes[source["id"]]}) for source in sources)
+        checks = ((source, {}) for source in sources)
         if stop_when:
             source_http.stop_reads.set(stop_when)
             checks = takewhile(lambda _: not stop_when(), checks)
@@ -170,42 +151,18 @@ def read_lanes(sources, outcomes, check_cancelled, *, stop_when=None, rolling=Fa
             stopped.set()
 
 
-def save_read(run, source, duration_ms, postings, failure, pages):
-    """Save one board read and its step."""
-    partial = isinstance(failure, PartialBoardRead)
-    error = _error_detail(failure) if failure is not None else None
-    if failure is not None and not partial:
-        postings = ()
-    # A read the run's stop cut short keeps what it fetched, and is no failure of its source.
-    stopped = partial and isinstance(failure.__cause__, source_http.ReadStopped)
-    gone = pages.get("gone", ()) if failure is None else ()
-    if partial and source["kind"] == "workday":
-        gone = failure.closed_keys
-    fetched_details = pages.get("fetched")
-    if fetched_details:
-        # A retry can reuse a saved listing after an earlier attempt fetched its full detail.
-        postings = [fetched_details.get(posting["key"], posting) for posting in postings]
+def save_read(run, read):
+    """Save what the board read verified, or record a write failure."""
     try:
-        step = index_store.record_source_read(run, source, postings, complete=failure is None, error=error,
-                                              duration_ms=duration_ms, started=pages["started"],
-                                              gone=gone,
-                                              without_posting=pages.get("without_posting", ()),
-                                              retry=pages.get("retry", ()),
-                                              fetched=fetched_details.keys() if fetched_details is not None else None,
-                                              stopped=stopped,
-                                              # A feed answering gone means our URL is stale, not that its ads are.
-                                              board_gone=(source["kind"] not in FEEDS and isinstance(failure, HTTPError)
-                                                          and failure.code in (404, 410)))
+        step = index_store.record_source_read(run, read)
     except CancelledError:
         raise
     except Exception as exc:
-        step = index_store.record_source_read(run, source, (), complete=False, error=_error_detail(exc),
-                                              duration_ms=duration_ms, started=pages["started"])
-        failure, stopped = exc, False  # A failed save is a failure, whatever ended the read.
-    if failure is not None and not stopped:
-        event("index_source_failed", level="warn", reason=failure_reason(failure), kind=source["kind"])
-    # Details read for postings this crawl saved, which is every detail request but the failed ones.
-    return {**step, "stopped": stopped, "detail_reads": pages.get("detail_reads", 0)}
+        read = BoardRead(read.source, failure=exc, started=read.started, duration_ms=read.duration_ms)
+        step = index_store.record_source_read(run, read)
+    if not read.complete and not read.stopped:
+        event("index_source_failed", level="warn", reason=failure_reason(read.failure), kind=read.source["kind"])
+    return {**step, "stopped": read.stopped, "detail_reads": len(read.fetched or ())}
 
 
 def read_changes(run, source):
@@ -222,7 +179,7 @@ def read_changes(run, source):
     except CancelledError:
         raise
     except Exception as exc:
-        error = _error_detail(exc)
+        error = error_detail(exc)
         event("index_source_failed", level="warn", reason=failure_reason(exc), kind=source["kind"])
     # Overlapping windows can carry an ad twice, so count each opening the read saved once.
     totals["seen"] = len(read.get("saved", ()))
@@ -276,7 +233,7 @@ def run_crawl(run):  # noqa: C901
     platforms = {urlsplit(source["url"]).hostname for source in boards if source["platform"]}
     # Every thread the crawl starts copies this context, so all its requests share these slots.
     slots = source_http.request_slot.set(source_http.HostSlots(dict.fromkeys(platforms, PLATFORM_HOST_CONCURRENCY)))
-    outcomes = {source["id"]: {} for source in boards}
+    left_unread = len(boards)
     totals = defaultdict(int)
     try:
         with (paid_usage.bind_provider_claim_check(lambda conn: index_sources.check_crawl_claim(conn, run)),
@@ -285,22 +242,21 @@ def run_crawl(run):  # noqa: C901
             feed_closures = writers.submit(copy_context().run, check_closure_candidates, check_cancelled,
                                            stopped) if closure_checks else None
             writing = set()
-            for source, duration_ms, postings, failure in read_lanes(boards, outcomes, check_cancelled,
-                                                                     stop_when=stopped, rolling=rolling):
+            for read in read_lanes(boards, check_cancelled, stop_when=stopped, rolling=rolling):
                 if closure_checks and monotonic() >= next_details:
                     collect_workday_details(check_cancelled, stopped)
                     next_details = monotonic() + DETAIL_POLL_SECONDS
-                if isinstance(failure, source_http.ReadStopped):
+                if read.stopped and not (read.postings or read.gone):
                     continue  # Stopped before it fetched anything, so the next run reads it first.
                 if len(writing) >= INDEX_WRITERS:
                     # While every writer is busy, finished reads wait in the lanes' bounded queue and the lanes hold.
                     done, writing = wait(writing, return_when=FIRST_COMPLETED)
                     for future in done:
                         _add_step(totals, future.result())
-                writing.add(writers.submit(copy_context().run, save_read, run, source, duration_ms, postings, failure,
-                                           outcomes.pop(source["id"])))
+                writing.add(writers.submit(copy_context().run, save_read, run, read))
+                left_unread -= 1
             if rolling:
-                totals["left_unread"] = len(outcomes)
+                totals["left_unread"] = left_unread
             for future in writing:
                 _add_step(totals, future.result())
             if feed_closures is not None:
@@ -412,10 +368,6 @@ def embed_tick():
         event("index_search_index_failed", level="warn", reason=failure_reason(exc))
     # A stopped or failed pass leaves the postings it did not embed to the next hourly pass.
     return index_match.embed_openings(store.check_worker_stopping)
-
-
-def _error_detail(exc):
-    return f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}"
 
 
 def _add_step(totals, step):

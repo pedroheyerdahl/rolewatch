@@ -93,7 +93,7 @@ def check(rows, check_cancelled):
     for row in rows:
         row["live"], row["moved"] = None, False
         by_source[row["source_id"]].append(row)
-    checks, outcomes, asked, pages = [], {}, {}, []
+    checks, asked, pages = [], {}, []
     for rows_of in by_source.values():
         first = rows_of[0]
         adapter = ADAPTERS.get(first["kind"])
@@ -101,7 +101,7 @@ def check(rows, check_cancelled):
             continue  # A change feed has no listing to read again, so its postings stay unknown.
         source = {"id": first["source_id"], "kind": first["kind"], "url": first["source_url"], "name": first["name"],
                   "aggregator": first["aggregator"]}
-        options = {"outcomes": outcomes.setdefault(source["id"], {})}
+        options = {}
         if adapter.fetch_detail and not (adapter.lead or adapter.opening):
             # A JSON-LD site's pages name no requisition its board can route, so each sampled page is read alone.
             pages.extend((source, adapter, row) for row in rows_of if row["url"])
@@ -122,14 +122,13 @@ def check(rows, check_cancelled):
     # The audit runs beside the crawl, so it caps its own requests per host the way a crawl does.
     slots = source_http.request_slot.set(source_http.HostSlots())
     try:
-        for source, _duration, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled,
-                                                                   concurrency=READ_CONCURRENCY):
-            if isinstance(failure, CancelledError):
-                raise failure  # A stopping worker's audit saves nothing, so the next worker runs it again.
+        for read in collect_boards(checks, collect, check_cancelled=check_cancelled, concurrency=READ_CONCURRENCY):
+            if isinstance(read.failure, CancelledError):
+                raise read.failure  # A stopping worker's audit saves nothing, so the next worker runs it again.
             # A detail board with a page budget may leave sampled pages unread, which is no answer either.
-            partial = failure is not None or bool(outcomes[source["id"]].get("unread_details"))
-            listed[source["id"]] = ({posting["key"] for posting in postings},
-                                    {url_identity_key(posting["url"]) for posting in postings} - {None}, partial)
+            listed[read.source["id"]] = ({posting["key"] for posting in read.postings},
+                                        {url_identity_key(posting["url"]) for posting in read.postings} - {None},
+                                        not read.complete or read.unread_details)
         with ThreadPoolExecutor(max_workers=READ_CONCURRENCY) as pool:
             for future in [pool.submit(copy_context().run, _read_page, *page, check_cancelled) for page in pages]:
                 future.result()

@@ -21,7 +21,7 @@ import pytest
 from rolewatch import collector, paid_usage, site_publisher, source_http, telemetry
 from rolewatch.boards import (ADAPTERS, application, ats_lead, board_name, jobtech, jsonld, posting_key, validate_source, watchable_board, workday)
 from rolewatch.boards.common import MovingListing, pages, public_url
-from rolewatch.collector import DetailHistory
+from rolewatch.collector import BoardRead, DetailHistory
 from tests.saved_feeds import ATS_FEEDS, card, saved_feed
 
 
@@ -76,8 +76,8 @@ def test_cancelled_workday_collection_stops_sending_requests(workday_http, cance
             raise CancelledError
 
     board, _ = source("https://first.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1")
-    (_, _, _, failure), = collector.collect_boards([(board, {})], collector.collect, check_cancelled=check_cancelled)
-    assert isinstance(failure, CancelledError)
+    read, = collector.collect_boards([(board, {})], collector.collect, check_cancelled=check_cancelled)
+    assert isinstance(read.failure, CancelledError)
     assert [method for _, method, _ in calls] == expected_methods
 
 
@@ -130,10 +130,10 @@ def test_a_stopped_index_read_keeps_the_details_it_fetched(workday_http):
     # The run ends once the first detail is read.
     index_run.run(source_http.stop_reads.set, lambda: len(calls) == 2)
 
-    (_, _, postings, failure), = index_run.run(lambda: list(collector.collect_boards(
+    read, = index_run.run(lambda: list(collector.collect_boards(
         [(board, {})], collector.collect, check_cancelled=lambda: None, workday_wait=None)))
-    assert len(calls) == 2 and len(postings) == 1
-    assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, source_http.ReadStopped)
+    assert len(calls) == 2 and len(read.postings) == 1
+    assert read.stopped
 
 
 def test_cancelled_workday_cooldown_does_not_send_a_retry(workday_http, monkeypatch):
@@ -151,8 +151,8 @@ def test_cancelled_workday_cooldown_does_not_send_a_retry(workday_http, monkeypa
 
     monkeypatch.setattr(workday, "sleep", sleep)
     board, _ = source("https://first.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1")
-    (_, _, _, failure), = collector.collect_boards([(board, {})], collector.collect, check_cancelled=check_cancelled)
-    assert isinstance(failure, CancelledError)
+    read, = collector.collect_boards([(board, {})], collector.collect, check_cancelled=check_cancelled)
+    assert isinstance(read.failure, CancelledError)
     assert len(calls) == 1
     assert 0 < sum(sleeps) <= 1
 
@@ -192,8 +192,8 @@ def test_a_throttled_lane_defers_its_boards_to_a_second_pass_after_the_rest(work
     hosts = [host for host, _, _ in calls]
     assert hosts == [f"fixture{index}.wd3.myworkdayjobs.com" for index in (0, 1, 2, 3, 0)]
     assert calls[1][2] == 160.0
-    assert sum(len(postings) for _, _, postings, _ in results) == 3
-    failures = [failure for _, _, _, failure in results if failure is not None]
+    assert sum(len(read.postings) for read in results) == 3
+    failures = [read.failure for read in results if not read.complete]
     assert len(failures) == 1 and isinstance(failures[0], workday.WorkdayRateLimited)
     assert list(map(json.loads, capsys.readouterr().out.splitlines())) == [{
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
@@ -265,9 +265,9 @@ def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     rows.append({"externalPath": "/job/Engineer_JR1234"})
-    outcomes = {}
-    assert collector.collect(board, history=DetailHistory({key: {"url": public}}, lambda _: True), outcomes=outcomes) == []
-    assert outcomes["gone"] == {key}
+    details = BoardRead(board)
+    assert collector.collect(board, history=DetailHistory({key: {"url": public}}, lambda _: True), read=details) == []
+    assert details.gone == {key}
 
 
 def test_workday_retry_keeps_verified_postings_without_restoring_rejected_closure_evidence():
@@ -278,12 +278,12 @@ def test_workday_retry_keeps_verified_postings_without_restoring_rejected_closur
         collector.PartialBoardRead([{"key": "later"}], TimeoutError("Alternate page unavailable"), closed_keys=["later"]),
     ])
 
-    def read(_board):
+    def read(_board, **_):
         raise next(failures)
 
-    (_, _, postings, failure), = collector.collect_boards([(board, {})], read, check_cancelled=lambda: None)
-    assert postings == [{"key": "earlier"}, {"key": "later"}]
-    assert not failure.closed_keys
+    read, = collector.collect_boards([(board, {})], read, check_cancelled=lambda: None)
+    assert read.postings == [{"key": "earlier"}, {"key": "later"}]
+    assert not read.gone
 
 
 @pytest.mark.parametrize("exact", [False, True], ids=["listing-alias", "saved-alias"])
@@ -747,20 +747,20 @@ def test_a_crawl_read_stays_complete_when_listed_ads_fail_unless_every_page_does
     broken["1003"] = "timeout"
     # A new ad with an empty body waits like a page without a posting, and a known ad whose page times out keeps its
     # last read, so the read is complete and closes what the board no longer lists.
-    outcomes = {}
-    postings = collector.collect(board, history=DetailHistory(known, lambda _key: True), outcomes=outcomes)
+    details = BoardRead(board)
+    postings = collector.collect(board, history=DetailHistory(known, lambda _key: True), read=details)
     assert sorted(posting["key"] for posting in postings) == sorted(key(req) for req in ids if req != "1002")
-    assert outcomes["without_posting"] == {key("1002")}
+    assert details.without_posting == {key("1002")}
     # Where no page key matches a saved posting, as on career sites keyed by an ID their pages carry, a failed page may
     # be a known posting, so the read stays partial rather than closing it.
     with pytest.raises(collector.PartialBoardRead):
         collector.collect(board, history=DetailHistory({"saved-elsewhere": known[key("1003")]}, lambda _key: True))
     # A read whose every page fails, at least five, fails: a broken reader, not broken ads.
     broken.update(dict.fromkeys(ids, "empty"))
-    outcomes = {}
+    details = BoardRead(board)
     with pytest.raises(ValueError, match="Invalid SmartRecruiters posting details"):
-        collector.collect(board, history=DetailHistory({}, lambda _key: True), outcomes=outcomes)
-    assert outcomes == {"retry": {key(req) for req in ids}}  # Retried next crawl, not parked for days.
+        collector.collect(board, history=DetailHistory({}, lambda _key: True), read=details)
+    assert details.retry == {key(req) for req in ids} and not details.without_posting  # Retried next crawl, not parked for days.
 
 
 def test_workday_pages_sharing_a_shortened_requisition_are_two_postings(monkeypatch):
@@ -1093,17 +1093,17 @@ def test_throttled_enterprise_site_gets_a_second_pass_after_other_boards(enterpr
     other = {"kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/acme/jobs", "name": "Acme"}
     order = []
 
-    def read(source):
+    def read(source, *, read):
         order.append(source["kind"])
         if order.count(kind) == 2:
             routes[listing] = saved
-        return collector.collect(source)
+        return collector.collect(source, read=read)
 
     results = list(collector.collect_boards([({"kind": kind, "url": board, "name": "Employer"}, {}), (other, {})], read, check_cancelled=lambda: None))
 
     assert sorted(order[:2]) == sorted([kind, "greenhouse"]) and order[2] == kind
-    assert [(item[0]["kind"], item[3]) for item in results] == [("greenhouse", None), (kind, None)]
-    assert results[-1][2]
+    assert [(item.source["kind"], item.failure) for item in results] == [("greenhouse", None), (kind, None)]
+    assert results[-1].postings
 
 
 def _oracle_detail(routes, req, response):
@@ -1117,16 +1117,16 @@ def test_enterprise_throttle_after_another_detail_failure_still_gets_a_second_pa
     routes['Id="210668997"'] = 429
     reads = []
 
-    def read(source):
+    def read(source, *, read):
         reads.append(source["kind"])
         if len(reads) == 2:
             routes.update(saved)
-        return collector.collect(source)
+        return collector.collect(source, read=read)
 
-    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read, check_cancelled=lambda: None)
+    result, = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read, check_cancelled=lambda: None)
 
-    assert len(reads) == 2 and failure is None
-    assert [posting["raw"]["id"] for posting in postings] == ["210664604"]
+    assert len(reads) == 2 and result.complete
+    assert [posting["raw"]["id"] for posting in result.postings] == ["210664604"]
 
 
 def test_failed_second_pass_keeps_postings_read_before_the_throttle(enterprise_http):
@@ -1134,16 +1134,16 @@ def test_failed_second_pass_keeps_postings_read_before_the_throttle(enterprise_h
     routes['Id="210668997"'] = 429
     reads = []
 
-    def read(source):
+    def read(source, *, read):
         reads.append(source["kind"])
         if len(reads) == 2:
             routes["recruitingCEJobRequisitions?"] = TimeoutError("timed out")
-        return collector.collect(source)
+        return collector.collect(source, read=read)
 
-    [(_, _, postings, failure)] = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read, check_cancelled=lambda: None)
+    result, = collector.collect_boards([({"kind": "oracle", "url": _ORACLE, "name": "JPMC"}, {})], read, check_cancelled=lambda: None)
 
-    assert isinstance(failure, collector.PartialBoardRead) and isinstance(failure.__cause__, TimeoutError)
-    assert [posting["raw"]["id"] for posting in postings] == ["210664604"]
+    assert isinstance(result.failure, TimeoutError)
+    assert [posting["raw"]["id"] for posting in result.postings] == ["210664604"]
 
 
 def test_workday_tenant_discovery_registers_each_career_site_in_robots():
@@ -1358,10 +1358,9 @@ def test_jsonld_read_keeps_complete_live_postings_and_skips_pages_robots_or_the_
     key = posting_key("jsonld", CAREERS_SITEMAP, "/vacatures/magazijnmedewerker/")
     for failure, parked in ((404, True), (500, False), (source_http.TruncatedResponse("cut"), False)):
         jsonld_site.pages[f"{CAREERS}/vacatures/magazijnmedewerker/"] = failure
-        outcomes = {}
-        assert len(collector.collect({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"},
-                                     outcomes=outcomes)) == 3
-        assert [name for name in ("without_posting", "retry") if key in outcomes.get(name, ())] == [
+        details = BoardRead({"kind": "jsonld", "url": CAREERS_SITEMAP, "name": "Van der Zee Logistiek"})
+        assert len(collector.collect(details.source, read=details)) == 3
+        assert [name for name in ("without_posting", "retry") if key in getattr(details, name)] == [
             "without_posting" if parked else "retry"]
     # Any host is a JobPosting site, so only a validated harvest registers one.
     with pytest.raises(ValueError):
@@ -1375,12 +1374,12 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     monkeypatch.setitem(ADAPTERS, "jsonld", replace(ADAPTERS["jsonld"], new_detail_limit=1))
     reads.clear()
 
-    outcomes = {}
+    details = BoardRead(board)
     postings = collector.collect(board, history=DetailHistory({planner["key"]: planner}, lambda _key: False),
-                                 outcomes=outcomes)
+                                 read=details)
 
     assert [posting["title"] for posting in postings] == ["Planner", "Chauffeur CE"]
-    assert outcomes["unread_details"] is True
+    assert details.unread_details is True
     assert reads == [f"{CAREERS}/robots.txt", CAREERS_SITEMAP, f"{CAREERS}/vacatures/chauffeur-ce/"]
 
     # The longest waiting pages to retry get a reserved share of the budget, and untried pages the rest, so neither
@@ -1400,13 +1399,13 @@ def test_jsonld_crawl_reads_new_pages_up_to_the_limit_and_reuses_known_postings(
     jsonld_site.pages[f"{CAREERS}/vacatures/planner/"] = "<html><body>Planner</body></html>"
     def refreshed(known):
         return collector.collect(board, history=DetailHistory({planner["key"]: known}, lambda _key: True),
-                                 outcomes=outcomes)
+                                 read=details)
 
-    outcomes = {}
-    assert planner in refreshed(planner) and not outcomes.get("gone")
+    details = BoardRead(board)
+    assert planner in refreshed(planner) and not details.gone
     lapsed = {**planner, "raw": {**planner["raw"], "jobPosting": {**planner["raw"]["jobPosting"],
                                                                   "validThrough": "2026-01-01"}}}
-    assert lapsed not in refreshed(lapsed) and outcomes["gone"] == {planner["key"]}
+    assert lapsed not in refreshed(lapsed) and details.gone == {planner["key"]}
 
 
 @pytest.mark.parametrize(("valid_through", "now", "is_expired"), [

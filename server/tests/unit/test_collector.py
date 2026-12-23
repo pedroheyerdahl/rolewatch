@@ -233,7 +233,7 @@ def test_a_slow_board_holds_only_its_own_slot():
 
     third_started = Event()
 
-    def read(source):
+    def read(source, *, read):
         if source["name"] == "slow":
             assert third_started.wait(5), "the third board waited for the slow one"
         if source["name"] == "third":
@@ -242,5 +242,5 @@ def test_a_slow_board_holds_only_its_own_slot():
 
     checks = [({"name": name, "kind": "greenhouse"}, {}) for name in ("slow", "quick", "third")]
     results = list(collector.collect_boards(checks, read, check_cancelled=lambda: None, concurrency=2))
-    assert sorted((source["name"], failure) for source, _, _, failure in results) == [
+    assert sorted((read.source["name"], read.failure) for read in results) == [
         ("quick", None), ("slow", None), ("third", None)]

@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
+from rolewatch.collector import BoardRead
 from rolewatch import (discovery_store, index_crawl, index_dedup, index_sources, migrations, paid_usage, store,
                        workspace_store)
 from rolewatch.boards import workday
@@ -616,16 +617,17 @@ def test_overlapping_aggregator_crawl_keeps_confirmed_removal(disposable_databas
     with store.db(control=True) as conn:
         newer = index_sources.start_crawl(conn, uuid4(), source_ids=[source["id"]])
 
-    older_read, newer_read = {"started": datetime.now(UTC)}, {}
-    reused = index_crawl.read_source(source, outcomes=newer_read)
-    assert key in {posting["key"] for posting in reused} and not newer_read["fetched"]
+    older_read = BoardRead(source, started=datetime.now(UTC))
+    newer_read = BoardRead(source, started=datetime.now(UTC))
+    newer_read.postings = index_crawl.read_source(source, read=newer_read)
+    assert key in {posting["key"] for posting in newer_read.postings} and not newer_read.fetched
     jsonld_site.pages[removed_url] = 410
     monkeypatch.setattr(index_crawl, "KNOWN_DETAIL_REFRESH_AGE", timedelta(0))
-    fetched = index_crawl.read_source(source, outcomes=older_read)
-    assert older_read["gone"] == {key}
-    index_crawl.save_read(older, source, 0, fetched, None, older_read)
-    step = index_crawl.save_read(newer, source, 0, reused, None, newer_read)
-    assert step["seen"] == len(reused) - 1
+    older_read.postings = index_crawl.read_source(source, read=older_read)
+    assert older_read.gone == {key}
+    index_crawl.save_read(older, older_read)
+    step = index_crawl.save_read(newer, newer_read)
+    assert step["seen"] == len(newer_read.postings) - 1
     assert index_rows("SELECT key FROM rolewatch_index.leads WHERE key=%s", key) == []
     assert index_rows("SELECT retry FROM rolewatch_index.pages_without_posting WHERE key=%s", key) == [{"retry": False}]
 
