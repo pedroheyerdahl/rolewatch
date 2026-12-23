@@ -25,8 +25,11 @@ from .telemetry import ERROR_DETAIL_LIMIT, event, failure_reason
 
 # How often a run's reads recheck that the run still holds its claim. Workday reads can wait minutes for a resting lane.
 CLAIM_CHECK_SECONDS = 5
-# Sources read at once outside the platform and Workday lanes. Each of their hosts lists only a few sources.
+# Known sources read at once outside the platform and Workday lanes. Each of their hosts lists only a few sources.
 CRAWL_CONCURRENCY = 32
+# Sources never read in full, read at once in a lane of their own. A first read fetches every job page of a site and
+# takes an hour or more where a reread takes seconds, so a batch of new sites would hold up every known one.
+FIRST_READ_CONCURRENCY = 16
 # Requests in flight on a platform host (index_store.PLATFORM_HOST_SOURCES): a shared ATS API, such as Greenhouse's,
 # that serves every tenant from one endpoint. At two, a platform's thousands of boards read two at a time.
 PLATFORM_HOST_CONCURRENCY = 8
@@ -101,13 +104,16 @@ def lanes(sources):
     """Group a crawl's board sources by what paces their reads, with the reads each group runs at once.
 
     Workday throttles per egress IP and per tenant, and a read can take minutes, so each proxy IP reads its tenants in
-    a lane of its own. A platform host reads its tenants in a lane as wide as its request cap."""
+    a lane of its own. A platform host reads its tenants in a lane as wide as its request cap. Elsewhere, sources never
+    read in full wait on each other only."""
     groups = defaultdict(list)
     for source in sources:
         if source["kind"] == "workday":
             lane = "workday", source_http.egress_lane(source["url"]), WORKDAY_LANE_CONCURRENCY
         elif source["platform"]:
             lane = "host", urlsplit(source["url"]).hostname, PLATFORM_HOST_CONCURRENCY
+        elif source["last_complete_read"] is None:
+            lane = "first reads", None, FIRST_READ_CONCURRENCY
         else:
             lane = "shared", None, CRAWL_CONCURRENCY
         groups[lane].append(source)
