@@ -158,9 +158,10 @@ def collect(_source):
     return []
 
 def send(email, _locale):
-    # A separate connection can lock the account while the provider call is in flight.
+    # A separate connection can lock the account while the provider call is in flight, once the runs beside it save.
     with store.db(control=True) as conn:
-        conn.execute('SELECT id FROM rolewatch_control.workspaces WHERE email=%s FOR UPDATE NOWAIT',(email,))
+        conn.execute("SET LOCAL lock_timeout='5s'")
+        conn.execute('SELECT id FROM rolewatch_control.workspaces WHERE email=%s FOR UPDATE',(email,))
         conn.execute('INSERT INTO deliveries VALUES (%s)', (email,))
     sleep(0.3)
     return True

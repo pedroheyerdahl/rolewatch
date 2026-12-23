@@ -500,7 +500,7 @@ def dedup_tick():
             event("index_dedup_stalled", level="error", reason=f"{DEDUP_STALLED_PASSES} passes in a row")
     _behind_passes = _behind_passes + 1 if totals["dedup_behind"] else 0
     if _behind_passes >= DEDUP_BEHIND_PASSES:
-        event("index_dedup_stalled", level="error", reason=f"{_behind_passes} passes in a row ran out of time")
+        event("index_dedup_stalled", level="error", reason=f"{DEDUP_BEHIND_PASSES} passes in a row ran out of time")
     if totals["dedup_signed"] or totals["dedup_checked"]:
         event("index_dedup_pass", **totals)
     return totals["dedup_signed"] + totals["dedup_checked"]
