@@ -38,7 +38,7 @@ STOPS = {
     "index_match_cut": "A search's ranking reached its time limit and screened fewer candidates",
     "index_embedding_failed": "Index embedding failed",
     "index_dedup_failed": "Index deduplication failed on an opening or a pass, which a later pass retries",
-    "index_dedup_stalled": "Index deduplication keeps failing",
+    "index_dedup_stalled": "Index deduplication keeps failing or falling behind",
     "index_coverage_failed": "The coverage scorecard failed",
     "closure_audit_failed": "The weekly closure audit failed",
     "index_retention_failed": "Index retention failed",

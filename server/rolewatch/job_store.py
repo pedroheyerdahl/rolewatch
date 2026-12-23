@@ -96,7 +96,8 @@ def identity_keys(posting):
 
 
 def review_fingerprint(posting, facts, pay):
-    """Find equivalent ads for review while retaining each requisition."""
+    """Identify equivalent ads. The fit step marks an ad's generic text when it has one; the inbox groups ads by their
+    text (api_jobs.review_ads)."""
     lead = ats_lead(posting.get("url"))
     if not lead:
         return None

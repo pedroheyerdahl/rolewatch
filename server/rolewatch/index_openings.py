@@ -1,5 +1,5 @@
 """One opening per job across boards: its identity keys, merges, and the pairs dedup compares."""
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 
 from psycopg.types.json import Jsonb
 
@@ -10,6 +10,12 @@ from .job_store import identity_keys, keep_one_job
 # Older openings of one employer and role that dedup compares a new opening with, the closest places first.
 DEDUP_PAIRS_PER_OPENING = 20
 DEDUP_RECENT_OPENINGS = 200
+# One read of a large board takes hours, and the next starts half a day later. A posting last seen less than
+# this long before another first appeared was in the same read, so the board listed both.
+DEDUP_ONE_READ = timedelta(hours=6)
+# Whether one board, `a` for a newer opening and `b` for an older one, lists or once listed both at once. They are two
+# roles then, also after one of them closes.
+_LISTED_TOGETHER = "(a.present AND b.present OR b.last_seen>={first_seen}-%(one_read)s)"
 
 
 def published_time(raw):
@@ -40,14 +46,16 @@ def posting_identity_keys(posting):
 
 
 def merge_repeat(conn, opening_id, into_id, method, evidence):
-    """Merge an opening dedup found to repeat an older one, unless a board now lists both: dedup runs beside the
-    crawls, and two openings one board lists at once are two roles. Returns whether it merged."""
+    """Merge an opening dedup found to repeat an older one, unless a board has listed both at once: dedup runs
+    beside the crawls. Returns whether it merged."""
     conn.execute("SELECT 1 FROM rolewatch_index.openings WHERE id IN (%s,%s) ORDER BY id FOR UPDATE",
                  (opening_id, into_id))
-    if conn.execute("""SELECT EXISTS (SELECT FROM rolewatch_index.posting_presence a
-                                      JOIN rolewatch_index.posting_presence b USING (source_id)
-                                      WHERE a.opening_id=%s AND b.opening_id=%s AND a.present AND b.present)
-                       AS shared""", (opening_id, into_id)).fetchone()["shared"]:
+    if conn.execute(f"""SELECT EXISTS (SELECT FROM rolewatch_index.openings n
+                                       JOIN rolewatch_index.posting_presence a ON a.opening_id=n.id
+                                       JOIN rolewatch_index.posting_presence b USING (source_id)
+                                       WHERE n.id=%(new)s AND b.opening_id=%(old)s
+                                       AND {_LISTED_TOGETHER.format(first_seen="n.first_seen")}) AS shared""",
+                    {"new": opening_id, "old": into_id, "one_read": DEDUP_ONE_READ}).fetchone()["shared"]:
         return False
     return merge_openings(conn, opening_id, into_id, method, evidence)
 
@@ -270,20 +278,20 @@ _PLACES_AGREE = """(cardinality(n.city_keys)+cardinality(n.country_keys)=0
 
 def dedup_pairs(conn, opening_ids, closed_within):
     """Each opening's older openings of the same employer and role whose places agree, that are open, recently
-    closed or not compared yet, and that no board lists beside it, at most DEDUP_PAIRS_PER_OPENING: same places first, then openings with no place,
-    then the role's DEDUP_RECENT_OPENINGS newest openings. Only index lookups, so a role with thousands of
-    openings in other cities costs no more than a small one."""
-    # A board that lists both at once keeps them apart, and so does a merge the recheck reversed, so such openings
+    closed or not compared yet, and that no board has listed beside it, at most DEDUP_PAIRS_PER_OPENING: same places
+    first, then openings with no place, then the role's DEDUP_RECENT_OPENINGS newest openings. Only index lookups, so a
+    role with thousands of openings in other cities costs no more than a small one."""
+    # A board that has listed both at once keeps them apart, and so does a merge the recheck reversed, so such openings
     # take no place in the budget.
     live = """o.state<>'merged' AND o.id<n.id AND (o.state='open' OR o.closed_at>now()-%(closed)s OR o.dedup_checked_at IS NULL)
-        AND NOT EXISTS (SELECT FROM rolewatch_index.posting_presence p
-                        WHERE p.opening_id=o.id AND p.present AND p.source_id=ANY(ns.sources))
+        AND NOT EXISTS (SELECT FROM rolewatch_index.posting_presence a
+                        JOIN rolewatch_index.posting_presence b USING (source_id)
+                        WHERE a.opening_id=n.id AND b.opening_id=o.id
+                        AND """ + _LISTED_TOGETHER.format(first_seen="n.first_seen") + """)
         AND NOT EXISTS (SELECT FROM rolewatch_index.dedup_decisions d WHERE (d.opening_id,d.other_id)=(n.id,o.id)
                         AND """ + _KEPT_APART + ")"
     return [(row["new"], row["old"]) for row in conn.execute(f"""
         SELECT n.id AS new,o.id AS old FROM rolewatch_index.openings n
-        CROSS JOIN LATERAL (SELECT ARRAY(SELECT source_id FROM rolewatch_index.posting_presence
-                                         WHERE opening_id=n.id AND present) AS sources) ns
         CROSS JOIN LATERAL (
             SELECT c.id FROM (
                 (SELECT o.id,0 AS rank FROM rolewatch_index.openings o
@@ -305,7 +313,8 @@ def dedup_pairs(conn, opening_ids, closed_within):
         ) o
         WHERE n.id=ANY(%(ids)s) AND n.employer_key IS NOT NULL AND n.role_key<>''
         ORDER BY n.id,o.id""", {"closed": closed_within, "pairs": DEDUP_PAIRS_PER_OPENING,
-                                "recent": DEDUP_RECENT_OPENINGS, "ids": list(opening_ids)})]
+                                "recent": DEDUP_RECENT_OPENINGS, "one_read": DEDUP_ONE_READ,
+                                "ids": list(opening_ids)})]
 
 
 def dedup_postings(conn, opening_ids):

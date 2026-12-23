@@ -102,57 +102,49 @@ def test_target_level_badge_follows_current_settings_for_saved_assessments(saves
     assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "rescreen"}]
 
 
-def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(api_client, conn, profile):
-    from rolewatch.graph import BoilerplateBlock, review_content
+def test_an_opening_listed_several_times_is_one_card_and_records_the_selected_application(api_client, conn, profile):
     from rolewatch.workspace_store import enqueue_run
     from tests.search_fixtures import POSTING
 
     duties = ("Own the production pipelines that ingest varied source feeds and serve analytical models. "
-              "Experience administering production databases, diagnosing failures, and communicating tradeoffs "
-              "to technical stakeholders is required for every candidate.")
-    generic = "A learning budget is available."
-    posted_days = (3, 1, 2)
-    posts = [
-        {**POSTING, "key": f"review:{i}", "title": "Data Engineer", "company": "Review fixture",
-         "url": f"https://jobs.ashbyhq.com/reviewfixture/post-{i}",
-         "application_url": "https://jobs.ashbyhq.com/reviewfixture/post-1/application" if i == 1 else None,
-         "description": duties if i != 1 else f"{duties}\n{generic}",
-         "location": "Canada" if i == 2 else "Latin America",
-         "raw": {"workplaceType": "Remote" if i else None, "publishedAt": f"2025-01-{posted_days[i]:02d}"}}
-        for i in range(3)
+              "Experience administering production databases and diagnosing failures is required.")
+    ads = [  # title, place, arrangement, location scope, score
+        ("Data Engineer", "Mexico", "remote", "eligible", 60),
+        ("Data Engineer", "Colombia", "remote", "unknown", 80),
+        ("Staff Data Engineer", "Mexico", "remote", "eligible", 30),
+        ("Data Engineer", "Blumenau", "hybrid", "eligible", 20),
+        ("Data Engineer", "São Paulo", "hybrid", "eligible", 10),
     ]
-    run = enqueue_run(conn, "search")
-    ids = [ingest_fixture(conn, post, profile, run)[0] for post in posts]
-    record_presence(conn, ids)
-    outcomes = ("strong", "needs_review", "plausible")
-    scores = (80, 30, 60)
-    for i, job_id in enumerate(ids):
-        result = {"outcome": outcomes[i], "preference_score": scores[i], "location_scope": "eligible", "primary_work": "target",
-                  "requirements_fit": "unknown" if i == 1 else "met",
-                  "work_location": {"arrangement": "remote", "places": [posts[i]["location"]]}}
-        if i == 1:
-            result.update(review_content=review_content(posts[i]["description"], [BoilerplateBlock(first=generic, last=generic)]),
-                          compared_posting=conn.execute("SELECT review_fingerprint FROM jobs WHERE id=%s", (job_id,)
-                                                       ).fetchone()["review_fingerprint"])
-        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(result), job_id))
+    run, ids = enqueue_run(conn, "search"), []
+    for i, (title, place, arrangement, scope, score) in enumerate(ads):
+        post = {**POSTING, "key": f"review:{i}", "title": title, "company": "Review fixture", "location": place,
+                "url": f"https://example.test/jobs/{i}", "application_url": None, "description": duties,
+                "raw": {"publishedAt": f"2025-01-{9 - i:02d}"}}
+        job_id = ingest_fixture(conn, post, profile, run)[0]
+        ids.append(job_id)
+        record_presence(conn, [job_id])
+        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({
+            "outcome": "plausible", "preference_score": score, "location_scope": scope, "primary_work": "target",
+            "work_location": {"arrangement": arrangement, "places": [place]}}), job_id))
         conn.execute("UPDATE jobs SET surfaced_at=now() WHERE id=%s", (job_id,))
+    conn.execute("RESET ROLE")
+    conn.execute("UPDATE rolewatch_index.openings o SET role_key=lower(j.title) FROM jobs j WHERE j.opening_id=o.id")
+    conn.execute("SET LOCAL ROLE rolewatch_workspace")
 
-    params = {"queue": "review", "limit": 1}
-    first = api_client.get("/api/jobs/browse", params=params).json()
-    page_two = api_client.get("/api/jobs/browse", params={**params, "offset": 1}).json()
-    assert first["has_more"] and not page_two["has_more"]
-    primary = first["jobs"][0]["id"]
-    assert primary == ids[0]
-    assert page_two["jobs"][0]["id"] == ids[2]
-    detail = api_client.get(f"/api/jobs/{primary}").json()
-    alternate, = detail["alternate_postings"]
-    assert alternate["id"] == ids[1]
-    newest = api_client.get("/api/jobs/browse", params={"queue": "review", "sort": "newest"}).json()
-    assert [card["id"] for card in newest["jobs"]] == [ids[0], ids[2]]
-    assert api_client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()["total"] == 2
-    assert api_client.patch(f"/api/jobs/{alternate['id']}/application", json={"status": "Submitted"}).status_code == 200
-    remaining = api_client.get("/api/jobs/browse", params=params).json()
-    assert [card["id"] for card in remaining["jobs"]] == [ids[2]]
+    def cards(**params):
+        page = api_client.get("/api/jobs/browse", params={"queue": "review", **params}).json()
+        return [card["id"] for card in page["jobs"]]
+
+    # The copy that hires where the person lives stands for the job, ahead of one with a higher score.
+    primary, copy, staff, blumenau, sao_paulo = ids
+    assert cards() == cards(sort="newest") == [primary, staff, blumenau, sao_paulo]
+    assert cards(limit=1, offset=1) == [staff]
+    counted = api_client.get("/api/jobs/metadata", params={"queue": "review", "scope": "filtered"}).json()
+    assert counted["total"] == api_client.get("/api/jobs/metadata", params={"scope": "queues"}).json()["totals"]["review"] == 4
+    alternate, = api_client.get(f"/api/jobs/{primary}").json()["alternate_postings"]
+    assert alternate["id"] == copy
+    assert api_client.patch(f"/api/jobs/{copy}/application", json={"status": "Submitted"}).status_code == 200
+    assert cards() == [staff, blumenau, sao_paulo]
     assert conn.execute("SELECT status FROM jobs WHERE id=%s", (primary,)).fetchone()["status"] == "Not applied yet"
 
 

@@ -206,9 +206,13 @@ def test_a_pass_stops_asking_the_model_once_its_calls_are_spent(model, monkeypat
     totals = {"dedup_model_calls": 0}
     pair = posting(description=TEXT[:90]), posting(sources=(2,))
     assert index_dedup.decide(*pair, totals=totals)[1]["method"] == "model"
-    with pytest.raises(index_dedup.ModelCallsSpent):
+    with pytest.raises(index_dedup.ModelWaits):
         index_dedup.decide(*pair, totals=totals)
-    assert (len(calls), totals["dedup_model_calls"]) == (1, 1)
+    # While code decides what it can, no pair asks the model.
+    totals["dedup_model_calls"] = 0
+    with pytest.raises(index_dedup.ModelWaits):
+        index_dedup.decide(*pair, totals=totals, ask_model=False)
+    assert (len(calls), totals["dedup_model_calls"]) == (1, 0)
 
 
 def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkeypatch):
@@ -222,11 +226,11 @@ def test_the_closest_candidates_come_first_and_only_the_limit_is_compared(monkey
 
 def test_dedup_alerts_only_when_passes_keep_failing(monkeypatch, capsys):
     """One failed call waits for the next pass. Failures pass after pass, whatever part fails, send the urgent alert."""
-    def run(result):
+    def run(result, behind=0):
         def passed(_check):
             if isinstance(result, Exception):
                 raise result
-            return {"dedup_signed": 0, "dedup_checked": 1, "dedup_failed": result}
+            return {"dedup_signed": 0, "dedup_checked": 1, "dedup_failed": result, "dedup_behind": behind}
         monkeypatch.setattr(index_dedup, "dedup_new_openings", passed)
         with contextlib.suppress(OSError):
             index_dedup.dedup_tick()
@@ -235,4 +239,7 @@ def test_dedup_alerts_only_when_passes_keep_failing(monkeypatch, capsys):
     monkeypatch.setattr(index_dedup, "_failing_passes", 0)
     assert [run(result) for result in (1, 1, 0, 1, OSError("connection lost"), 1, 1, 0)] == [
         False, False, False, False, False, True, True, False]
+    # So does falling behind pass after pass.
+    monkeypatch.setattr(index_dedup, "DEDUP_BEHIND_PASSES", 2)
+    assert [run(0, behind) for behind in (1, 0, 1, 1)] == [False, False, False, True]
     assert "index_dedup_stalled" in stops.URGENT and "index_dedup_failed" not in stops.URGENT
