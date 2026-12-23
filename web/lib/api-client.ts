@@ -32,12 +32,10 @@ export function apiQuery<T>(url: string, queryKey: string[] = [url]) {
 
 export const countRefreshOptions = { staleTime: 30_000, refetchOnWindowFocus: 'always' } as const;
 
-export function jobCountsQuery() {
-  return {
-    ...apiQuery<{ totals: JobCounts }>('jobs/metadata?scope=queues', ['jobs', 'counts']),
-    ...countRefreshOptions,
-  };
-}
+export const jobCountsQuery = {
+  ...apiQuery<{ totals: JobCounts }>('jobs/metadata?scope=queues', ['jobs', 'counts']),
+  ...countRefreshOptions,
+};
 
 export function jobMetadataQuery(filtersQuery: string) {
   return {
@@ -63,7 +61,7 @@ export function invalidateJobLists(queryClient: QueryClient) {
 }
 
 export function invalidateJobs(queryClient: QueryClient) {
-  void refreshQueries(queryClient, jobCountsQuery().queryKey);
+  void refreshQueries(queryClient, jobCountsQuery.queryKey);
   return invalidateJobLists(queryClient);
 }
 

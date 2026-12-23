@@ -112,7 +112,7 @@ export default function Workspace({
   }, [inInbox, inScreenedOut, pathname, refetchMatching, waitingForBanner]);
   // Keep the banner once the first search completes, whichever page is open.
   if (matching?.onboarding.search_completed && !fullSearchCompleted) setFullSearchCompleted(true);
-  const countsQuery = useQuery(jobCountsQuery());
+  const countsQuery = useQuery(jobCountsQuery);
   const lastMatch = useRef<{ revision: bigint; busy: boolean; following: boolean } | undefined>(
     undefined,
   );
@@ -126,7 +126,7 @@ export default function Workspace({
     const settled = previous.busy && !checkingJobs;
     // Leaving a matching view can stop polling before we see settlement.
     const leavingActiveMatching = previous.following && !followsMatching && previous.busy;
-    const countsKey = jobCountsQuery().queryKey;
+    const countsKey = jobCountsQuery.queryKey;
     if (leavingActiveMatching || settled || (advanced && !checkingJobs)) {
       void refreshQueries(queryClient, countsKey);
     } else if (advanced) {
