@@ -238,6 +238,20 @@ def test_a_passage_that_alone_keeps_a_job_must_invite_applicants(monkeypatch, mo
     assert questions == [[PERK]] * asked
 
 
+@pytest.mark.parametrize(("confirmed", "outcome"), [(PostingFacts(), "excluded"), (None, "strong")])
+def test_saved_facts_only_applies_a_saved_invitation_check_and_never_buys_one(monkeypatch, model, reads, confirmed,
+                                                                              outcome):
+    monkeypatch.setattr(description_facts, "invitations", lambda *_: pytest.fail("bought a read"))
+    location = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": "anywhere"}, PERK)})
+    saved = {digests([step])[step]: facts for step, facts in (
+        (description_facts.LOCATION_STEP, location), (description_facts.INVITATION_STEP, confirmed))}
+    facts = graph.FactStore(load=lambda digest, _key: saved.get(digest),
+                            save=lambda *_: pytest.fail("saved a shared fact"))
+    board = {"workplaceType": "remote", "categories": {"location": "Germany"}}
+    result = screen(opening(board, description=f"{PERK} {DUTY}"), saved_facts=facts, saved_facts_only=True)["result"]
+    assert result["outcome"] == outcome
+
+
 def test_saved_facts_only_reuses_location_and_skips_a_missing_detail_read(model, reads):
     quote = "Work remotely from Brazil."
     location = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": ["BR"]}, quote)})

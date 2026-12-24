@@ -303,7 +303,8 @@ def saved_read(runtime, step, read_digest, read, posting=None):
     if store and (saved := store.load(step_digest, read_digest)) is not None:
         return saved, 0
     if attempt.saved_facts_only:
-        fields = description_facts.STEP_FIELDS.get(step, STAGES["application_facts"].fields)
+        fields = {description_facts.INVITATION_STEP: ("work_options",), **description_facts.STEP_FIELDS}.get(
+            step, STAGES["application_facts"].fields)
         return unread_facts(fields, "deferred"), 0
     if not store:
         return read()[0], 1
@@ -370,11 +371,14 @@ def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
         read = state.get("stages", {})
         excluded, excluded_without = (excluded_on({**read, "description_facts": option}, LOCATION_CRITERIA)
                          for option in (facts, description_facts.uninvited(facts, ())))
-        if attempt_of(runtime).saved_facts_only or excluded or not excluded_without:
+        if excluded or not excluded_without:
             return facts, 0
         invited, calls = saved_read(runtime, description_facts.INVITATION_STEP,
                                     description_facts.invitation_key(posting, facts),
                                     lambda: (description_facts.invitations(posting, facts), None))
+        # Without the read, as in a preview that only reuses saved ones, the area stands.
+        if invited.work_options.unread_cause:
+            return facts, calls
         return description_facts.uninvited(facts, invited.work_options.claims), calls
 
     def excluded_on(stages, criteria):
