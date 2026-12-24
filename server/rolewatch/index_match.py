@@ -424,12 +424,12 @@ def fact_steps():
 
 # Titles of listings that collect résumés instead of filling a job. The text describes no work, so no later check has
 # grounds to exclude one.
-# shortcut: a real job named after a talent pool is dropped too (4 of 8,341 matches on 2026-12-24). Tell them
+# shortcut: a real job named after a talent pool is dropped too (5 found in 7,600 matches on 2026-12-24). Tell them
 # apart if recruiters start using Rolewatch.
 NOT_A_JOB = re.compile(
     r"(don.?t|do not|didn.?t|can.?t) (see|find)|talent (pool|community|network|pipeline|bank)"
-    r"|(general|open|spontaneous|speculative|unsolicited) (job )?application|general (interest|inquir)"
-    r"|future (opportunit|opening|role)|expressions? of interest"
+    r"|(general|open|spontaneous|speculative|unsolicited) (job )?application|general (interest|inquir|expressions? of interest)"
+    r"|future (opportunit|opening|role)"
     r"|initiativbewerbung|candidatura (spontanea|espont)|candidatures? spontan|banco de talentos|bolsa de (talento|empleo)",
     re.IGNORECASE)
 
