@@ -397,8 +397,8 @@ def test_a_fact_step_outage_retries_and_only_the_last_attempt_publishes(model, r
 
 
 def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads, monkeypatch):
-    """Recommended orders by the rank step's score. It reads what the person wants, not where or how they can work,
-    and an opening the funnel hides is never scored."""
+    """Recommended orders by the rank step's score, and a low one screens the opening out. The step reads what the
+    person wants, not where or how they can work, and never scores an opening the funnel hides."""
     profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["senior"]}}
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}},
                       description=DUTY + " " * graph.RANK_DESCRIPTION_CHARS + "Benefits.")
@@ -412,6 +412,13 @@ def test_the_rank_step_scores_only_kept_openings_from_the_brief(model, reads, mo
     hidden = screen(opening({"workplaceType": "onsite", "categories": {"location": "Austin, TX"}}), profile)["result"]
     assert hidden["outcome"] == "excluded" and "preference_score" not in hidden
     assert "preference_rank" not in [step for step, _ in model.calls]
+
+    for score, outcome, criterion in ((graph.MIN_PREFERENCE_SCORE, "strong", None),
+                                      (graph.MIN_PREFERENCE_SCORE - 1, "excluded", "preference")):
+        monkeypatch.setattr(graph, "assess_preference", Mock(return_value=(score, 1)))
+        scored = screen(posting, profile)["result"]
+        assert (scored["outcome"], scored.get("screening_criterion"), scored["preference_score"]) == (outcome, criterion, score)
+        assert scored["evidence"][0]["quote"] == DUTY
 
     # A failed score never changes how the opening is shown: earlier attempts retry, the last shows it unscored.
     for failure in (OSError("Luna connection lost"), PaidUsageLimit("held", None, reason=MONTHLY_RESERVATION_PENDING)):
@@ -432,7 +439,7 @@ def test_guest_check_waiting_in_the_pool_skips_work_after_its_cutoff(monkeypatch
 def test_guest_ranking_uses_only_time_left_before_the_response(model, reads, monkeypatch):
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}})
     monkeypatch.setattr(graph, "monotonic", lambda: 100)
-    assess = Mock(return_value=({"preference_score": 70}, 1))
+    assess = Mock(return_value=({"preference_score": 20}, 1))
     monkeypatch.setattr(graph, "assess_preview_preference", assess)
 
     unscored = screen(posting, rank_deadline=101)["result"]
@@ -440,7 +447,7 @@ def test_guest_ranking_uses_only_time_left_before_the_response(model, reads, mon
     assess.assert_not_called()
 
     scored = screen(posting, rank_deadline=106)["result"]
-    assert scored["preference_score"] == 70
+    assert (scored["outcome"], scored["preference_score"]) == ("strong", 20)  # The preview shows its best, however low.
     assert assess.call_args.kwargs == {"timeout": 5}
 
 
@@ -699,17 +706,15 @@ def test_review_content_keeps_hiring_terms_outside_verified_boilerplate():
     assert graph.review_content(f"Six-month contract for Client Alpha.\n{body}\n{perk}", ignored) != original
 
 
-@pytest.mark.parametrize("earlier_step", [False, True], ids=["read-input", "default-effort-fit"])
-def test_an_earlier_fit_reply_is_found_and_saved_again_under_its_key(monkeypatch, earlier_step):
+def test_an_earlier_fit_reply_is_found_and_saved_again_under_its_key(monkeypatch):
     from uuid import uuid4
     from rolewatch.content_hash import digest
 
     step = digests(["screening_fit"])["screening_fit"]
-    saved_step = graph.KEPT_REPLIES["screening_fit"][0] if earlier_step else step
     # Saved when the profile and the posting were one input; the profile now goes first, on its own.
     context, data = {"profile_facts": []}, {"title": "Engineer", "company": "BTG Pactual"}
     key_data = {**context, **data, "company": "btgpactual"}
-    saved = {(saved_step, digest({**context, **data})): fit_reply()}
+    saved = {(step, digest({**context, **data})): fit_reply()}
     monkeypatch.setattr(graph, "EARLIER_REPLIES_UNTIL", date.max)
     monkeypatch.setattr(graph, "current_workspace_id", lambda: uuid4())
     monkeypatch.setattr(graph, "saved_reply", lambda *key: saved.get(key))

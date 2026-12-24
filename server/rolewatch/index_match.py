@@ -1,4 +1,5 @@
 """Embed posting versions and rank open index openings against a Search Brief."""
+import re
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import ContextVar, copy_context
 from functools import cache
@@ -421,8 +422,21 @@ def fact_steps():
     return steps[description_facts.LOCATION_STEP], steps[description_facts.STEP]
 
 
+# Titles of listings that collect résumés instead of filling a job. The text describes no work, so no later check has
+# grounds to exclude one.
+# shortcut: a real job named after a talent pool is dropped too (5 found in 7,600 matches on 2026-12-24). Tell them
+# apart if recruiters start using Rolewatch.
+NOT_A_JOB = re.compile(
+    r"(don.?t|do not|didn.?t|can.?t) (see|find)|talent (pool|community|network|pipeline|bank)"
+    r"|(general|open|spontaneous|speculative|unsolicited) (job )?application|general (interest|inquir|expressions? of interest)"
+    r"|future (opportunit|opening|role)"
+    r"|initiativbewerbung|candidatura (spontanea|espont)|candidatures? spontan|banco de talentos|bolsa de (talento|empleo)",
+    re.IGNORECASE)
+
+
 def checked_openings(conn, openings, settings, steps, *, limit=None, detail_candidates=None):
-    """Check pages in order, stopping once enough openings pass when a cut is set."""
+    """Check pages in order, stopping once enough openings pass when a cut is set. A listing with no job behind it is
+    left out."""
     location, detail = steps
     # Check a small page first and grow with the number checked, so a preview reads few facts it will not use.
     order = iter(openings)
@@ -432,6 +446,8 @@ def checked_openings(conn, openings, settings, steps, *, limit=None, detail_cand
         checked += len(page)
         page_size = min(MATCH_PAGE, checked)
         for row, board, saved in index_work.match_facts(conn, page, steps):
+            if NOT_A_JOB.search(row["title"]):
+                continue
             result = check(index_facts(board, saved.get(location), saved.get(detail)), settings)
             ref = row["id"], row["version_id"]
             if (row["batchable"] and detail_candidates is not None and result.outcome == "continue" and detail not in saved

@@ -638,6 +638,7 @@ def test_covering_a_company_brings_its_openings_below_the_ranking_cut(match_sear
     run()
     assert index_rows("SELECT ranked,count(*) AS n FROM jobs GROUP BY ranked") == [{"ranked": True, "n": 2}]
     with store.db(control=True) as conn:
+        list_posting(conn, BOARD, index_posting(9, title="Don’t see what you’re looking for?"))  # Never a match.
         other = new_workspace("user_other")
         conn.execute("UPDATE rolewatch_index.openings SET employer_key='acme'")
         conn.execute("""INSERT INTO covered_companies(workspace_id,key,name,source_id)

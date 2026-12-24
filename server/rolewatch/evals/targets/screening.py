@@ -40,7 +40,7 @@ MISSING_SKILL = re.compile(re.escape(graph.MISSING_SKILL_FLAG).replace(r"\{\}", 
 LOCATION_METRICS = {*graph.LOCATION_CRITERIA, "employer_locations", "exclude_local_payroll"}
 # The other rules that follow a saved setting: the search brief's work, and the settings `check` applies. A profile
 # judgment, such as a qualification conflict, is not one, so a flag case it hides counts against.
-SETTING_CRITERIA = {"skills", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_METRICS
+SETTING_CRITERIA = {"skills", "preference", "avoid_required_duties", *(rule.__name__ for rule in RULES)} - LOCATION_METRICS
 # A rejection is an employer outcome. An explicit candidate skip is negative.
 DECISION_CASE = f"CASE WHEN {SKIPPED} THEN 'skip' WHEN {APPLICATIONS} THEN 'consider' END"
 

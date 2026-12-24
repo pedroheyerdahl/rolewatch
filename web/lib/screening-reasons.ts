@@ -41,6 +41,7 @@ const screenOutReasons = {
   exclude_local_payroll: 'The opening requires local payroll in your country of residence.',
   employer_locations: 'The employer is based outside your selected headquarters locations.',
   skills: 'The primary responsibility is outside the work your search targets.',
+  preference: 'The role is too far from the kind of job your search describes.',
   avoid_required_duties: 'The opening requires a duty you chose to rule out: {duty}.',
   languages: 'The opening requires a language proficiency your profile rules out.',
   qualification: 'A mandatory qualification conflicts with your saved experience.',
