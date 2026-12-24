@@ -326,7 +326,6 @@ def board_stage(state: State) -> Command[Literal["check"]]:
     posting = state["input"]["posting"]
     facts = description_facts.with_title_level(PostingFacts.model_validate(posting["board_facts"]), posting["title"])
     description = posting["description"]
-    facts = merge(facts, description_facts.clearance_facts(description))
     # The text decides when code can tell its language: a board's label can be a form setting, as on a Portuguese
     # posting labelled English.
     if language := description_facts.posting_language(description):
