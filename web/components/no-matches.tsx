@@ -4,11 +4,15 @@ import type { ScreenOuts } from '../lib/types';
 import { useLocale, useT } from './locale-provider';
 
 const PREFERENCES = '/settings/search-preferences';
+type Fix = { reason: keyof typeof jobMessages; action: keyof typeof jobMessages; href: string };
+const OFF_TARGET: Fix = {
+  reason:
+    'Most jobs center on work outside what you target ({count} of {total}). Add the titles and work you’d also consider.',
+  action: 'Edit search targets',
+  href: `${PREFERENCES}#search-targets`,
+};
 // For each setting screening can exclude on: why most jobs failed it, and where the user can change it.
-const FIXES: Record<
-  string,
-  { reason: keyof typeof jobMessages; action: keyof typeof jobMessages; href: string }
-> = {
+const FIXES: Record<string, Fix> = {
   authorized: {
     reason:
       'Most jobs hire only in countries where you aren’t authorized to work ({count} of {total}). Add more countries if you’re authorized to work in them.',
@@ -57,12 +61,8 @@ const FIXES: Record<
     action: 'Edit languages',
     href: `${PREFERENCES}#employment`,
   },
-  skills: {
-    reason:
-      'Most jobs center on work outside what you target ({count} of {total}). Add the titles and work you’d also consider.',
-    action: 'Edit search targets',
-    href: `${PREFERENCES}#search-targets`,
-  },
+  skills: OFF_TARGET,
+  preference: OFF_TARGET,
   avoid_required_duties: {
     reason:
       'Most jobs require a duty you ruled out ({count} of {total}). Remove duties you could accept.',

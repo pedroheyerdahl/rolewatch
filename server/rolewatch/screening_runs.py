@@ -604,6 +604,9 @@ def _screening_checkpoint(conn, task, previous_version):
         return None
     if any(key in result for key in ("detail_pending", "screening_issues", "profile_question")):
         return None
+    if result.get("screening_criterion") == "preference":
+        # The score this level change replaces hid the job, and its card no longer holds the fit step's verdict.
+        return None
     old = previous["input"]
     if old.get("policy") != job_store.POLICY or not old["profile"]:
         return None

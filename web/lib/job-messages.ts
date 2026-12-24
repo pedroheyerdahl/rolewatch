@@ -117,6 +117,10 @@ export const jobMessages = {
     'A responsabilidade principal está fora do trabalho que você busca.',
     'La responsabilidad principal está fuera del trabajo que buscas.',
   ],
+  'The role is too far from the kind of job your search describes.': [
+    'A vaga está longe demais do tipo de trabalho que sua busca descreve.',
+    'El puesto está demasiado lejos del tipo de trabajo que describe tu búsqueda.',
+  ],
   'The opening requires a duty you chose to rule out: {duty}.': [
     'A vaga exige uma atividade que você descartou: {duty}.',
     'La oferta exige una tarea que descartaste: {duty}.',

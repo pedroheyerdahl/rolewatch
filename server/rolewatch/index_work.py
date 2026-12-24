@@ -76,7 +76,7 @@ def match_facts(conn, opening_ids, step_digests):
     requisition evidence. Its reads must never outlive the page as persistent location keys."""
     location, detail = step_digests
     rows = conn.execute(f"""
-        SELECT o.id,v.id AS version_id,v.facts AS board_facts,reads.facts,reads.saved,
+        SELECT o.id,o.title,v.id AS version_id,v.facts AS board_facts,reads.facts,reads.saved,
                v.location_digest IS NOT NULL AS batchable, verified.page->'posting'->'board_facts' AS verified_facts,
                verified.page->'silent' AS silent
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)

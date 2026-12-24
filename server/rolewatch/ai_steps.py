@@ -23,8 +23,9 @@ STEPS = {
     "screening_fit": (
         "graph.FIT_PROMPT", "graph.FIT_RULES", "graph.FitAssessment", "graph.FIT_MODEL", "graph.FIT_EFFORT",
     ),
-    # The order the stages run in. It reaches no model, so it is gated on its own and keys no saved reply.
-    "screening_route": ("graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE"),
+    # The order the stages run in and the score that screens out. They reach no model, so they are gated on their own
+    # and key no saved reply.
+    "screening_route": ("graph.STAGE_ORDER", "graph.FIT_INPUT_STAGE", "graph.MIN_PREFERENCE_SCORE"),
     "preference_rank": (
         "graph.RANK_PROMPT", "graph.PreferenceRank", "graph.RANK_MODEL", "graph.RANK_EFFORT",
         "graph.RANK_DESCRIPTION_CHARS",
@@ -137,8 +138,6 @@ DIGESTED_AS = {
 SAVED_AS = {
     "12dbbcc9b229ff097c152a999484940035c3a0e75232a4fbe03beb4904b448d2":  # title_triage, before its batch size went
         "988c8584a17559ee1ef8ab05dbe468ae8c7908eefe9f33165af5f922c6b82582",
-    "314dc9afdb796a6c6cd9adcb5a25258e9d127a582021af8aec4c8aab9e158c0c":  # screening_fit
-        "78f908b781d8d3d1ba8403f378d8e2811162dc15af8123e05f3281e7d558e7b1",
     "514dd404912d7f0516ca6bb668f7a971e9673d05639b06ed52fc2fa930a1c6a1":  # description_location, its reading
         "8163d417faf8ddc7f06157692b10e9bf446ec937f130226b44fb1ed25fbee1f2",
     # Kosovo joined the countries. Grounding every saved read again for it would leave the index unread for a day.

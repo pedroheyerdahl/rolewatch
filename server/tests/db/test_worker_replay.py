@@ -730,12 +730,13 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 2
 
 
-@pytest.mark.parametrize(("outcome", "change"), [("plausible", "target_levels"), ("excluded", "target_levels"),
-                                                ("plausible", "description")])
-def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch, outcome, change):
+@pytest.mark.parametrize(("outcome", "criterion", "change"), [
+    ("plausible", None, "target_levels"), ("excluded", "skills", "target_levels"),
+    ("excluded", "preference", "target_levels"), ("plausible", None, "description")])
+def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch, outcome, criterion, change):
     job_id = job_store.posting_id(POSTING)
     decision = {"outcome": outcome, "reason": "Existing screening result", "location_scope": "eligible",
-                "requirements_fit": "gaps", "evidence": [], "model_calls": 2}
+                "requirements_fit": "gaps", "evidence": [], "model_calls": 2, "screening_criterion": criterion}
     rank = Mock(return_value=(78, 1))
     read_board = Mock(side_effect=AssertionError("A ranking-only check must use the saved decision"))
     monkeypatch.setattr(graph, "assess_preference", rank)
@@ -753,7 +754,7 @@ def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch,
     assert version_posting(conn, posting, new_profile, run)
     screening_runs.settle_run(conn, run, collected=True)
     task, = claim_test_assessments(conn)
-    if change == "description":
+    if change == "description" or criterion == "preference":
         assert screening_runs.prepare_assessment(conn, task)
         assert "checkpoint" not in task
         return
