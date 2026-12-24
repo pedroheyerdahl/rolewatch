@@ -8,7 +8,6 @@ from psycopg.types.json import Jsonb
 
 from . import ai_route, index_version, index_work, job_store, store, workspace_store
 from .boards import workday
-from .boards.application import application_page, form_target
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (AUTOMATED, CURRENT_PROFILE_QUESTION, INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN, POSTING_UNVERIFIED,
@@ -556,8 +555,7 @@ def prepare_assessment(conn, task):
     _lock_assessment_run(conn, task)
     # Collection can make this version current again. Lock the job before re-reading
     # its current version and presence so the two transitions agree on who queues it.
-    job = conn.execute("""SELECT CASE WHEN restore_override IS NULL THEN previous_assessment_version END AS previous
-                          FROM jobs WHERE id=%s FOR UPDATE""", (task["job_id"],)).fetchone()
+    conn.execute("SELECT FROM jobs WHERE id=%s FOR UPDATE", (task["job_id"],))
     check_assessment_claim(conn, task)
     if blocked:
         raise WorkspaceBlocked
@@ -570,8 +568,6 @@ def prepare_assessment(conn, task):
         version = job_store.assessment_version(posting, profile, job_store.POLICY)
         if same_policy and version == task["version"]:
             snapshot["posting"] = posting
-            if job["previous"] and (checkpoint := _screening_checkpoint(conn, task, job["previous"])):
-                task["checkpoint"] = checkpoint
             return True
         if version == task["version"]:
             raise ValueError("Assessment policy does not match its version")
@@ -587,37 +583,6 @@ def prepare_assessment(conn, task):
     if task["run_id"]:
         settle_run(conn, task["run_id"])
     return False
-
-
-def _screening_checkpoint(conn, task, previous_version):
-    """Carry a finished screening decision when only its ranking inputs changed."""
-    current = task["input"]
-    posting = current["posting"]
-    criteria = current["profile"]["criteria"]
-    # These readers can find different evidence even while the saved posting is unchanged.
-    if form_target(application_page(posting)) or criteria.get("employer_locations"):
-        return None
-    previous = conn.execute(f"""SELECT a.result,{SCREENING_INPUT} AS input FROM assessments a
-        WHERE a.version=%s AND a.job_id=%s AND a.state='complete' AND a.input IS NOT NULL""",
-                            (previous_version, task["job_id"])).fetchone()
-    if not previous or not (result := previous["result"]):
-        return None
-    if any(key in result for key in ("detail_pending", "screening_issues", "profile_question")):
-        return None
-    if result.get("screening_criterion") == "preference":
-        # The score this level change replaces hid the job, and its card no longer holds the fit step's verdict.
-        return None
-    old = previous["input"]
-    if old.get("policy") != job_store.POLICY or not old["profile"]:
-        return None
-    profile = {**current["profile"], "criteria": {
-        **criteria, "target_levels": old["profile"]["criteria"].get("target_levels", [])}}
-    if (profile != old["profile"] or old.get("employer_key") != current.get("employer_key")
-            or old.get("review_fingerprint") != current.get("review_fingerprint")
-            or old["posting"].get(index_version.INDEX_BOARD_VERSION) != posting.get(index_version.INDEX_BOARD_VERSION)
-            or job_store.assessment_version(posting, profile, job_store.POLICY) != previous_version):
-        return None
-    return {**{key: value for key, value in result.items() if key != "preference_score"}, "model_calls": 0}
 
 
 def _defer_if_needed(conn, task, exc):

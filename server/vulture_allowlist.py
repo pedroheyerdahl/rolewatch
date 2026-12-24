@@ -6,7 +6,6 @@ education
 certifications
 avoid
 avoid_required_duties
-target_levels
 pay_period
 
 # Operators run these by hand: reverse a wrong merge, train a newer text dictionary.

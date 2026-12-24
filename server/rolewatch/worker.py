@@ -143,8 +143,6 @@ def assess(task, graph, *, replay=False):
             result = None
             if posting is not None:
                 state = {"input": {**task["input"], "posting": posting}}
-                if "checkpoint" in task and posting == task["input"]["posting"]:
-                    state["result"] = task["checkpoint"]
                 result = graph.invoke(state, context=attempt)["result"]
             with db() as conn:
                 screening_runs.finish_assessment(conn, task, result, issues=attempt.issues)

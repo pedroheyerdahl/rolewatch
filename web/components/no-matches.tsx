@@ -43,6 +43,12 @@ const FIXES: Record<string, Fix> = {
     action: 'Edit headquarters',
     href: `${PREFERENCES}#employer-headquarters`,
   },
+  target_levels: {
+    reason:
+      'Most jobs are below the seniority levels you chose ({count} of {total}). Add a lower level if you’re open to it.',
+    action: 'Edit seniority levels',
+    href: `${PREFERENCES}#search-targets`,
+  },
   salary_minimum: {
     reason:
       'Most jobs publish pay below your minimum ({count} of {total}). Lower your minimum if you’re flexible.',

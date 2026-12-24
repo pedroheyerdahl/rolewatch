@@ -33,6 +33,7 @@ const screenOutReasons = {
   blocked_employers: 'The employer is on your list of blocked employers.',
   excluded_posting_languages: 'The posting is primarily in a language you chose to exclude.',
   employment_types: 'The opening rules out your selected employment types.',
+  target_levels: 'The opening is for a lower level than the ones you chose.',
   salary_minimum: 'The published comparable annual maximum is below your minimum.',
   work_arrangements: 'The posting rules out your selected work arrangements.',
   residence: 'The posting rules out work from your country of residence.',

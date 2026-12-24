@@ -84,6 +84,20 @@ def test_index_carries_an_old_detail_reply_so_matching_keeps_its_authorization(b
     assert index_match.match(None, {}, settings).postings == []
 
 
+def test_matching_drops_a_level_below_the_targets_unless_the_title_states_a_wanted_one(boards, monkeypatch):
+    _, detail = index_match.fact_steps()
+    monkeypatch.setattr(index_match, "query_vectors", lambda *_: [])
+    entry = Claim(value="entry", source="description", ref="description", quote="An entry-level role.")
+    with store.db(control=True) as conn:
+        for number, title in enumerate(("Data Engineer", "Senior Data Engineer")):
+            posting = index_posting(number, title=title, description=entry.quote)
+            list_posting(conn, BOARD, posting)
+            store.save_posting_facts(detail, description_facts.read_key(posting), PostingFacts(role_level=Fact(claims=[entry])),
+                                     conn=conn)
+    found = index_match.match(None, {}, Settings(target_levels=["senior"])).postings
+    assert [match["posting"]["title"] for match in found] == ["Senior Data Engineer"]
+
+
 def test_match_fills_the_cut_keeps_unread_board_tags_and_skips_openings_keys_rule_out(boards, monkeypatch):
     settings = Settings(residence="BR", work_arrangements=["remote"], employment_types=["full-time"])
     ashby = "https://api.ashbyhq.com/posting-api/job-board/acme"

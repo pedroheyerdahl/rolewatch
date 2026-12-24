@@ -44,9 +44,9 @@ RANK_EFFORT = "low"
 SCREENING_MODEL_TIMEOUT = 40
 # The opening's start the rank step reads: its role and main duties, measured at this length.
 RANK_DESCRIPTION_CHARS = 2500
-# Below this score an opening is not what the person asked for. On the owner's decisions 40 hid 4 of 66 good openings and
-# 10 declined ones that fit had kept; 30 hid none and 6 (2026-12-24).
-MIN_PREFERENCE_SCORE = 40
+# Below this score an opening is not what the person asked for. On the owner's decisions 30 hid none of 66 good openings
+# and 6 declined ones that fit had kept; 40 hid 4 and 10 (2026-12-24).
+MIN_PREFERENCE_SCORE = 30
 
 # A failed model call or an unreadable reply. Code defects still raise.
 READ_ERRORS = (APIError, ValueError, ModelRefusalError, LengthFinishReasonError, OSError, HTTPException)
@@ -159,6 +159,7 @@ EXCLUSION_REASONS = {
     "blocked_employers": "The employer is on your list of blocked employers.",
     "excluded_posting_languages": "The posting is primarily in a language you chose to exclude.",
     "employment_types": "The opening rules out your selected employment types.",
+    "target_levels": "The opening is for a lower level than the ones you chose.",
     "salary_minimum": "The published comparable annual maximum is below your minimum.",
     "work_arrangements": "The posting rules out your selected work arrangements.",
     "residence": "The posting rules out work from your country of residence.",
@@ -323,7 +324,7 @@ def saved_read(runtime, step, read_digest, read, posting=None):
 def board_stage(state: State) -> Command[Literal["check"]]:
     """Read the board fields already collected and detect the posting language."""
     posting = state["input"]["posting"]
-    facts = PostingFacts.model_validate(posting["board_facts"])
+    facts = description_facts.with_title_level(PostingFacts.model_validate(posting["board_facts"]), posting["title"])
     description = posting["description"]
     # The text decides when code can tell its language: a board's label can be a form setting, as on a Portuguese
     # posting labelled English.
@@ -908,8 +909,7 @@ def build_graph():
     graph.add_node("fit", fit)
     graph.add_node("rank", rank)
     graph.add_node("assemble_result", assemble_result)
-    graph.add_conditional_edges(START, lambda state: "rank" if "result" in state else "board_facts",
-                                ["rank", "board_facts"])
+    graph.add_edge(START, "board_facts")
     graph.add_edge("assemble_result", "rank")
     graph.add_edge("rank", END)
     return graph.compile()

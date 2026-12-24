@@ -2,7 +2,7 @@ import gc
 import json
 import sys
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, UTC
 from functools import partial
@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from psycopg.errors import QueryCanceled
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import (POSTING, cancel_search, claim_test_assessments, ingest_fixture, list_in_index,
+from tests.search_fixtures import (POSTING, cancel_search, ingest_fixture, list_in_index,
                                    match_runs, new_workspace, process_next, record_presence, start_search,
                                    version_posting)
 
@@ -728,47 +728,6 @@ def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_d
             assert conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
                 "current_version": queued["version"]}
             assert conn.execute("SELECT count(*) FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["count"] == 2
-
-
-@pytest.mark.parametrize(("outcome", "criterion", "change"), [
-    ("plausible", None, "target_levels"), ("excluded", "skills", "target_levels"),
-    ("excluded", "preference", "target_levels"), ("plausible", None, "description")])
-def test_screening_checkpoint_follows_the_inputs_that_changed(conn, monkeypatch, outcome, criterion, change):
-    job_id = job_store.posting_id(POSTING)
-    decision = {"outcome": outcome, "reason": "Existing screening result", "location_scope": "eligible",
-                "requirements_fit": "gaps", "evidence": [], "model_calls": 2, "screening_criterion": criterion}
-    rank = Mock(return_value=(78, 1))
-    read_board = Mock(side_effect=AssertionError("A ranking-only check must use the saved decision"))
-    monkeypatch.setattr(graph, "assess_preference", rank)
-    monkeypatch.setattr(graph, "board_stage", read_board)
-    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    previous_run = workspace_store.enqueue_run(conn, "rescreen")
-    assert version_posting(conn, POSTING, DEMO_PROFILE, previous_run)
-    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(decision), job_id))
-    record_presence(conn, [job_id])
-    screening_runs.settle_run(conn, previous_run, collected=True)
-    run = workspace_store.enqueue_run(conn, "rescreen")
-    posting = {**POSTING, "description": "Applicants must live in France."} if change == "description" else POSTING
-    new_profile = ({**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
-                   if change == "target_levels" else DEMO_PROFILE)
-    assert version_posting(conn, posting, new_profile, run)
-    screening_runs.settle_run(conn, run, collected=True)
-    task, = claim_test_assessments(conn)
-    if change == "description" or criterion == "preference":
-        assert screening_runs.prepare_assessment(conn, task)
-        assert "checkpoint" not in task
-        return
-    worker.assess(task, graph.build_graph())
-    result = conn.execute("SELECT a.result FROM jobs j JOIN assessments a ON a.version=j.current_version"
-                          " WHERE j.id=%s", (job_id,)).fetchone()["result"]
-    expected = {**decision, "model_calls": 0}
-    if outcome == "plausible":
-        expected.update(preference_score=78, model_calls=1)
-        rank.assert_called_once()
-    else:
-        rank.assert_not_called()
-    assert result == expected
-    read_board.assert_not_called()
 
 
 def test_concurrent_assessments_buy_one_reply_for_the_same_rank_input(workspace_database, monkeypatch):

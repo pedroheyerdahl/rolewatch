@@ -427,7 +427,7 @@ export function SearchPreferences({
               <legend>{t('Seniority level')}</legend>
               <p>
                 {t(
-                  'Choose levels to prioritize. Jobs at other or unclear levels can still appear.',
+                  'Jobs that state a level below your lowest choice are hidden. Higher or unclear levels can still appear.',
                 )}
               </p>
               {(Object.keys(ROLE_LEVEL_LABELS) as RoleLevel[]).map((level) => (

@@ -6,6 +6,7 @@ from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 from psycopg.errors import LockNotAvailable
 
 from . import index_text, index_version
+from .description_facts import with_title_level
 from .posting_facts import PostingFacts
 from .queues import DECIDED
 from .telemetry import event
@@ -76,7 +77,7 @@ def match_facts(conn, opening_ids, step_digests):
     requisition evidence. Its reads must never outlive the page as persistent location keys."""
     location, detail = step_digests
     rows = conn.execute(f"""
-        SELECT o.id,o.title,v.id AS version_id,v.facts AS board_facts,reads.facts,reads.saved,
+        SELECT o.id,v.id AS version_id,o.title,v.facts AS board_facts,reads.facts,reads.saved,
                v.location_digest IS NOT NULL AS batchable, verified.page->'posting'->'board_facts' AS verified_facts,
                verified.page->'silent' AS silent
         FROM unnest(%(ids)s::bigint[]) WITH ORDINALITY ranked(id,position)
@@ -100,7 +101,7 @@ def match_facts(conn, opening_ids, step_digests):
         fields = row["verified_facts"]
         if fields is None:
             fields = row["board_facts"]
-        board = index_version.validate_facts(fields)
+        board = with_title_level(index_version.validate_facts(fields), row["title"])
         saved = {step: facts for step, value in (row["facts"] or {}).items()
                  if (facts := index_version.saved_facts(value)) is not None}
         if row["silent"]:

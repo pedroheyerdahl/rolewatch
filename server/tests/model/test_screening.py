@@ -75,13 +75,13 @@ def test_location_screening_replay(monkeypatch, case, title, description, mode, 
         assert {place.casefold() for place in places}.isdisjoint({"portugal", "serbia"}), result
 
 
-def test_known_level_outside_the_target_stays_eligible_for_the_inbox(monkeypatch):
+def test_a_level_above_the_target_stays_eligible_for_the_inbox(monkeypatch):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     posting = {**screening_postings()[0], "title": "AI Engineer",
                "description": "This is a mid-level individual contributor role. "
                               "Build production agent orchestration and tool execution. "
                               "We hire worldwide, including Brazil. Annual base salary is USD 190000."}
-    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["entry"]}}
     result = screened(posting, profile)
     assert result["outcome"] in ("strong", "plausible"), result
     assert result["role_level"]["level"] == "mid", result

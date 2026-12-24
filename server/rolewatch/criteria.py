@@ -34,7 +34,7 @@ STAGE_FIELDS = {
 }
 # Each saved setting: the eligibility.py rule that checks it, or the step outside the funnel that owns it,
 # and the PostingFacts fields it is compared with.
-NON_FUNNEL_OWNERS = ("title_triage", "fit", "ranking")
+NON_FUNNEL_OWNERS = ("title_triage", "fit")
 SETTING_FACTS = {
     "blocked_employers": ("blocked_employers", ("employer",)),
     "excluded_posting_languages": ("excluded_posting_languages", ("language",)),
@@ -53,7 +53,7 @@ SETTING_FACTS = {
     "missing_skills": ("fit", ()),
     "skills": ("fit", ()),
     "avoid": ("fit", ()),
-    "target_levels": ("ranking", ("role_level",)),
+    "target_levels": ("target_levels", ("role_level",)),
     "titles": ("title_triage", ()),
 }
 TITLE_REVIEW_RULES = (
