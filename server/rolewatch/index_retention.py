@@ -25,6 +25,8 @@ from pathlib import Path
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
+from psycopg.errors import LockNotAvailable
+
 from . import ai_steps, discovery_store, employer, index_dedup, index_text, read_reuse, store
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event
@@ -42,6 +44,7 @@ RETIRED_READ_DAYS = 3
 RETIRED_BATCH = 5000
 EMBEDDING_BATCH = 5000
 TEXT_BATCH = 5000
+QUEUE_INDEX_SLACK = 32 * 1024 * 1024
 
 # Families: a surviving opening and the openings merged into it, which hold only versions no source shows.
 FAMILY = """WITH RECURSIVE family(root,id) AS (
@@ -363,6 +366,23 @@ def trim(check_stopping, *, apply, steps=STEPS):
             "saved_facts_storage": saved_facts_storage}
 
 
+def shrink_queue_index():
+    """Rebuild the work queue's index once the queue drained. Queueing every open posting grows it to hundreds of MB, and
+    vacuum empties its pages without returning them, then reads them all on every pass."""
+    with db(control=True) as conn:
+        size = conn.execute("""SELECT pg_relation_size('rolewatch_index.opening_work_pkey') AS index_bytes,
+                                      pg_relation_size('rolewatch_index.opening_work') AS table_bytes""").fetchone()
+        if size["index_bytes"] <= size["table_bytes"] + QUEUE_INDEX_SLACK:
+            return
+        # Crawl saves wait behind this lock, so give up soon and try again the next day. A drained queue rebuilds at once.
+        conn.execute("SET LOCAL lock_timeout = '5s'")
+        try:
+            with conn.transaction():
+                conn.execute("REINDEX INDEX rolewatch_index.opening_work_pkey")
+        except LockNotAvailable:
+            event("queue_index_busy", index_bytes=size["index_bytes"])
+
+
 def retention_tick():
     """Run retention when the last completed run is a day old, with the sweeps when the last ones are a week
     old. The worker retries a failed run the next hour."""
@@ -374,6 +394,7 @@ def retention_tick():
     if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
         return
     employer.expire_pages()
+    shrink_queue_index()
     card = trim(store.check_worker_stopping, apply=enabled(),
                 steps=[step for step in STEPS if not (swept and step in SWEEPS)])
     with db(control=True) as conn:

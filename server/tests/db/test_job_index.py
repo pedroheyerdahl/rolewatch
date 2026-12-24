@@ -277,6 +277,26 @@ def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(
             plain: "Written before any dictionary.", empty: "", **dict(zip(digests, texts[:50], strict=True))}
 
 
+def test_the_drained_queue_gives_its_index_space_back(boards, monkeypatch):
+    def index_bytes():
+        return index_rows("SELECT pg_relation_size('rolewatch_index.opening_work_pkey') AS n")[0]["n"]
+
+    with store.db(control=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.opening_work (job,opening_id)
+                        SELECT 'locations',n FROM generate_series(1,20000) n""")
+    with store.db(control=True) as conn:
+        conn.execute("DELETE FROM rolewatch_index.opening_work WHERE opening_id<>7")
+    with store.connect(autocommit=True) as conn:
+        conn.execute("VACUUM rolewatch_index.opening_work")
+    grown = index_bytes()
+    index_retention.shrink_queue_index()
+    assert index_bytes() == grown  # Little to gain.
+    monkeypatch.setattr(index_retention, "QUEUE_INDEX_SLACK", 0)
+    index_retention.shrink_queue_index()
+    assert index_bytes() < grown / 10
+    assert index_rows("SELECT opening_id FROM rolewatch_index.opening_work") == [{"opening_id": 7}]
+
+
 def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boards, monkeypatch):
     ensure_search_indexes()
     current = ai_steps.digests()["description_facts"]
