@@ -206,3 +206,29 @@ def test_the_reshape_keeps_every_version_and_what_names_it(unmigrated_database, 
     assert len(index_rows("SELECT FROM rolewatch_index.saved_facts WHERE read_digest=%s", bytes.fromhex("d" * 64))) == 2
     # New versions are numbered after the copied ones.
     assert index_rows("SELECT nextval('rolewatch_index.posting_versions_id_seq') AS id")[0]["id"] > max(ids.values())
+
+
+def test_the_upgrade_marks_texts_that_differ_only_in_their_posting_date(unmigrated_database, monkeypatch):
+    done = [migration for _, migration in migrations.MIGRATIONS].index(migrations._undated_texts)
+    with monkeypatch.context() as before:
+        before.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:done])
+        migrations.migrate(provision_local=True)
+    texts = {"first": "Build pipelines.\nPosted On:\n15-12-2026\nApply.", "repost": "Build pipelines.\nPosted On:\n23-12-2026\nApply.",
+             "cohort": "Build pipelines.\nStarts 23-12-2026\nApply."}
+    with store.db(control=True) as conn:
+        index_text.save(conn, texts.values())
+        conn.execute("""INSERT INTO rolewatch_index.openings(identity_keys,title,role_key,signed_version_id,current_version_id)
+                        VALUES ('{}','Engineer job','engineer job',0,0),('{}','Engineer','engineer',0,0)""")
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        for job_id, text in texts.items():
+            conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest)
+                            VALUES (%s,'Engineer','Acme','https://jobs.lever.co/acme/1',%s,'{}',%s)""",
+                         (job_id, job_id, index_text.digest(text)))
+
+    migrations.migrate(provision_local=True)
+
+    with store.db(control=True) as conn:
+        undated = {row["id"]: row["undated_digest"] for row in conn.execute("SELECT id,undated_digest FROM jobs")}
+        assert undated["first"] == undated["repost"] is not None and undated["cohort"] is None
+        assert [row["title"] for row in conn.execute(
+            "SELECT title FROM rolewatch_index.openings WHERE signed_version_id IS NULL")] == ["Engineer job"]

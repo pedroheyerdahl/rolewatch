@@ -100,8 +100,12 @@ ASSESSED_LOCATION_JOIN = """
 # in the place they are listed under. Any other job is a separate one in each place. The card shows a copy that hires
 # where the person lives, if one does. A decision keeps its own job, and takes the other copies out of review,
 # except that skipping a copy that does not hire there leaves one that does.
+# A repost that only changes the posting date its text states is the same ad.
+AD_TEXT = "COALESCE(j.undated_digest,j.description_digest)"
+
+
 def review_ads(*, same_text=False):
-    candidates = "AND j.description_digest=%(text)s" if same_text else ""
+    candidates = f"AND {AD_TEXT}=%(text)s" if same_text else ""
     return f"""
     SELECT *, CASE WHEN eligible THEN bool_and(undecided OR skipped AND NOT eligible) OVER (PARTITION BY group_key)
                    ELSE bool_and(undecided) OVER (PARTITION BY group_key) END AS in_review
@@ -109,7 +113,7 @@ def review_ads(*, same_text=False):
         SELECT j.id, j.url, {AWAITING_DECISION} AS undecided, {SKIPPED} AS skipped,
                ({LOCATION_SCOPE}='eligible') IS TRUE AS eligible,
                CASE WHEN j.restore_override IS NULL
-                    THEN jsonb_build_array(j.employer_key, listed.role_key, encode(j.description_digest,'hex'), geo.mode,
+                    THEN jsonb_build_array(j.employer_key, listed.role_key, encode({AD_TEXT},'hex'), geo.mode,
                         CASE WHEN geo.mode IS DISTINCT FROM 'remote' THEN jsonb_build_array(j.posting->>'location',
                             ARRAY(SELECT DISTINCT lower(name) FROM unnest(geo.names) AS name ORDER BY lower(name))) END)::text
                     ELSE j.id END AS group_key

@@ -118,7 +118,9 @@ def test_an_opening_listed_several_times_is_one_card_and_records_the_selected_ap
     run, ids = enqueue_run(conn, "search"), []
     for i, (title, place, arrangement, scope, score) in enumerate(ads):
         post = {**POSTING, "key": f"review:{i}", "title": title, "company": "Review fixture", "location": place,
-                "url": f"https://example.test/jobs/{i}", "application_url": None, "description": duties,
+                "url": f"https://example.test/jobs/{i}", "application_url": None,
+                # A repost can state a new posting date in the same text.
+                "description": f"{duties} Posted On: {15 + i}-12-2026",
                 "raw": {"publishedAt": f"2025-01-{9 - i:02d}"}}
         job_id = ingest_fixture(conn, post, profile, run)[0]
         ids.append(job_id)
