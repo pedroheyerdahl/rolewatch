@@ -126,7 +126,7 @@ def review_fingerprint(posting, facts, pay):
 
 # The date an ad says it went up, as `Posted On: 15-12-2026` or `Date Posted: November 25, 2026`. Only a labelled date
 # counts, since another one can be the day the job starts.
-_POSTING_DATE = re.compile(r"""\b(?:(?:date\s+)?post(?:ed|ing)(?:\s+(?:on|date))?|date\s+of\s+posting)\s*[:-]?\s*
+_POSTING_DATE = re.compile(r"""\b(?:(?:date\s+)?post(?:ed|ing)(?:\s+(?:on|date))?|date\s+of\s+posting)\s*(?:[:-]\s*)?
     (?:\d{1,4}[-/.]\d{1,2}[-/.]\d{2,4}|[a-z]{3,9}\.?\s\d{1,2},?\s\d{4}|\d{1,2}\s[a-z]{3,9},?\s\d{4})\b""", re.I | re.X)
 
 
