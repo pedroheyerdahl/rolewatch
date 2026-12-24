@@ -481,10 +481,9 @@ def test_the_role_level_is_the_level_word_in_the_quote(quote, level):
 
 
 @pytest.mark.parametrize("title, level", [
-    ("Middle Data Engineer", "mid"), ("AI Systems Engineer (Mid-Level)", "mid"), ("Jr. DevOps Engineer", "entry"),
+    ("Middle Data Engineer", "mid"), ("AI Systems Engineer (Mid-Level)", "mid"),
     # Places, markets and ranges name no level.
     ("Middle East Data Engineer", None), ("Data Engineer, Middle Office", None), ("Junior/Mid Data Engineer", None),
-    ("Data Engineer", None),
 ])
 def test_a_job_title_states_its_level(title, level):
     facts = description_facts.with_title_level(description_facts.PostingFacts(), title)

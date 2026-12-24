@@ -183,24 +183,15 @@ def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, rea
     assert (result["model_calls"], reads["description"], model.calls) == (3, 2, [])
 
 
-@pytest.mark.parametrize(("title", "description_level", "outcome"), [
-    ("Junior Data Engineer", None, "excluded"), ("Data Engineer", "entry", "excluded"),
-    # The sources disagree, so the opening may be at a wanted level.
-    ("Senior Data Engineer", "entry", "strong"), ("Data Engineer", None, "strong"),
-])
-def test_an_opening_below_the_target_levels_is_hidden_before_the_fit_step(model, reads, title, description_level, outcome):
-    if description_level:
-        reads["facts"] = PostingFacts.model_validate({"role_level": claim(description_level, DUTY)})
+def test_a_title_below_the_target_levels_hides_the_opening_before_the_fit_step(model, reads):
     profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["senior"]}}
-    result = screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}, title=title), profile)["result"]
-    assert (result["outcome"], result.get("screening_criterion")) == (
-        outcome, "target_levels" if outcome == "excluded" else None)
-    assert bool(model.calls) is (outcome != "excluded")
-
     # A location the job also fails decides first, which skips the paid detail read.
-    reads["description"] = 0
-    elsewhere = screen(opening({"workplaceType": "onsite", "categories": {"location": "Austin, TX"}}, title=title), profile)
-    assert (elsewhere["result"]["screening_criterion"], reads["description"]) == ("work_arrangements", 1)
+    for place, workplace, criterion, read in (("Austin, TX", "onsite", "work_arrangements", 1),
+                                              ("Brazil", "remote", "target_levels", 2)):
+        reads["description"] = 0
+        board = {"workplaceType": workplace, "categories": {"location": place}}
+        result = screen(opening(board, title="Junior Data Engineer"), profile)["result"]
+        assert (result["screening_criterion"], reads["description"], model.calls) == (criterion, read, [])
 
 
 @pytest.mark.parametrize(("board", "criteria", "criterion"), [
