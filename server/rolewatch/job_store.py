@@ -17,7 +17,7 @@ from .text import text_key
 from .workspace_store import employer_blocked
 
 # Bump when the completed assessment needs to change.
-POLICY = "2026-12-preference-rank"
+POLICY = "2026-12-main-work"
 # A job no person acted on.
 UNTOUCHED = """j.status='Not applied yet' AND j.next_action IS NULL AND j.restore_override IS NULL
     AND NOT EXISTS (SELECT FROM application_events e WHERE (e.workspace_id,e.job_id)=(j.workspace_id,j.id))
