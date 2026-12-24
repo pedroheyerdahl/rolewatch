@@ -278,6 +278,10 @@ def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(
 
 
 def test_the_drained_queue_gives_its_index_space_back(boards, monkeypatch):
+    def shrink():
+        with store.db(control=True) as conn:
+            index_work.shrink_queue_index(conn)
+
     def index_bytes():
         return index_rows("SELECT pg_relation_size('rolewatch_index.opening_work_pkey') AS n")[0]["n"]
 
@@ -289,14 +293,14 @@ def test_the_drained_queue_gives_its_index_space_back(boards, monkeypatch):
     with store.connect(autocommit=True) as conn:
         conn.execute("VACUUM rolewatch_index.opening_work")
     grown = index_bytes()
-    index_retention.shrink_queue_index()
+    shrink()
     assert index_bytes() == grown  # Little to gain.
-    monkeypatch.setattr(index_retention, "QUEUE_INDEX_SLACK", 0)
+    monkeypatch.setattr(index_work, "QUEUE_INDEX_SLACK", 0)
     with store.db(control=True) as conn:
         conn.execute("SELECT FROM rolewatch_index.opening_work")
-        index_retention.shrink_queue_index()  # A job is using the queue.
+        shrink()  # A job is using the queue.
     assert index_bytes() == grown
-    index_retention.shrink_queue_index()
+    shrink()
     assert index_bytes() < grown / 10
     assert index_rows("SELECT opening_id FROM rolewatch_index.opening_work") == [{"opening_id": 7}]
 

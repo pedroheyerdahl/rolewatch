@@ -3,9 +3,12 @@ import json
 from typing import NamedTuple
 from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
+from psycopg.errors import LockNotAvailable
+
 from . import index_text, index_version
 from .posting_facts import PostingFacts
 from .queues import DECIDED
+from .telemetry import event
 
 
 def decided_openings(conn):
@@ -134,6 +137,27 @@ def finish_opening_work(conn, job, work):
     """Drop the entries a job is done with. A change since it read them added an entry of its own, which stays."""
     conn.execute("DELETE FROM rolewatch_index.opening_work WHERE job=%s AND id=ANY(%s)",
                  (job, [entry["id"] for entry in work]))
+
+
+QUEUE_INDEX_SLACK = 32 * 1024 * 1024
+
+
+def shrink_queue_index(conn):
+    """Rebuild the queue's index once the queue drained. Queueing every open posting grows it to hundreds of MB, and
+    vacuum empties its pages without returning them, then reads them all on every pass."""
+    size = conn.execute("""SELECT pg_relation_size('rolewatch_index.opening_work_pkey') AS index_bytes,
+                                  pg_relation_size('rolewatch_index.opening_work') AS table_bytes""").fetchone()
+    if size["index_bytes"] <= size["table_bytes"] + QUEUE_INDEX_SLACK:
+        return
+    # Crawl saves wait behind this lock, so give up soon and try again the next day. A drained queue rebuilds at once.
+    conn.execute("SET LOCAL lock_timeout = '5s'")
+    try:
+        with conn.transaction():
+            # REINDEX locks the table, then the index: a job that read the queue and then deletes from it would deadlock.
+            conn.execute("LOCK TABLE rolewatch_index.opening_work IN ACCESS EXCLUSIVE MODE")
+            conn.execute("REINDEX INDEX rolewatch_index.opening_work_pkey")
+    except LockNotAvailable:
+        event("queue_index_busy", index_bytes=size["index_bytes"])
 
 
 def unchecked_versions(conn, step_digest, opening_ids):
