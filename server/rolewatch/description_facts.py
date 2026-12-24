@@ -1196,13 +1196,30 @@ def level_in(quote):
     return found[0] if len(found) == 1 else None
 
 
+TITLE_ROLE = r"(?:engineer|developer|scientist|analyst|designer|programmer)"
+# The grade is the number right after the role: "Tech Lead II" and "Especialista I" name senior jobs, and "I, II" a range.
+TITLE_GRADE = (rf"\b(?:{TITLE_ROLE}[\s,-]{{1,3}}|analista\b[^,|(]*?\s)%s"
+               r"(?=\s*(?:$|[,(|:–—]|-\s|\s-))(?!\s*[,–—-]\s*I{1,3}\b)")
+TITLE_LEVELS = {
+    # "Associate" grades the role it precedes. "Associate Director" is no junior job, and "Sales Associate" names no grade.
+    "entry": (r"\bassociate\s+(?:(?!director|vice|partner|lead|head)[\w/&+.-]+\s+){0,4}?"
+              rf"(?:{TITLE_ROLE}|(?:product|project|program)\s+manager)\b|{TITLE_GRADE % '(?:I|1)'}"),
+    # A title that opens with "Middle", except in a compound such as "Middle East" or "Middle Market".
+    "mid": rf"^\s*middle\b(?!\s+(?:east|market|office|back|mile|school))|{TITLE_GRADE % '(?:II|2)'}",
+}
+
+
 def with_title_level(board: PostingFacts, title: str) -> PostingFacts:
-    """The board's facts with the level its job title names. A title that opens with "Middle" names the mid level,
-    except in a compound such as "Middle East" or "Middle Market". One such as "Junior/Mid" names a range, so no level."""
-    named = re.sub(r"^\s*middle\b(?!\s+(?:east|market|office|back|mile|school))", "mid-level", title, flags=re.I)
-    level = level_in(named)
-    if level is None or level != "mid" and re.search(r"\bmid\b", title, re.I):
+    """The board's facts with the level its job title names. A level word such as "Senior" wins over a grade such as
+    "II", and a title with words of two levels, such as "Junior/Mid", names a range, so no level."""
+    named = {level for level, pattern in LEVEL_WORDS.items() if re.search(pattern, title, re.I)}
+    if named and re.search(r"\bmid\b", title, re.I):
+        named.add("mid")
+    if not named:
+        named = {level for level, pattern in TITLE_LEVELS.items() if re.search(pattern, title, re.I)}
+    if len(named) != 1:
         return board
+    level = named.pop()
     return board.model_copy(update={"role_level": Fact(claims=[
         Claim(value=level, source="board_field", ref="title", quote=title)])})
 
