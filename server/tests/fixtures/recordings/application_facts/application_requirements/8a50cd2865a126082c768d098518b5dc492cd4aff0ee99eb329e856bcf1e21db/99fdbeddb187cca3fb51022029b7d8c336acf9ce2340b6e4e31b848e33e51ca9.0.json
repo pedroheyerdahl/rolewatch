@@ -1,0 +1,1 @@
+{"parsed":{"questions":[{"id":"questions[0]","requirements":[{"kind":"relocation","countries":[],"elsewhere":false,"visas":[],"alternatives":[],"stated":true,"cadence":null}]},{"id":"questions[1]","requirements":[]}]},"input_tokens":1198,"output_tokens":137,"dollars":8.075e-05,"latency_ms":1272.6949489999697,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

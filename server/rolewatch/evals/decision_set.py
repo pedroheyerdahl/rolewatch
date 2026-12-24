@@ -18,6 +18,7 @@ from pathlib import Path
 from uuid import UUID
 
 from .. import index_text, index_version, queues
+from ..boards.application import application_page
 from ..job_store import APPLIED_STATUSES, ASSESSMENT_POSTING_METADATA, JOB_TEXT, screening_profile
 from ..workspace_store import PROFILE_DATA
 from .posting_facts_sample import read_form, with_payload_facts
@@ -111,7 +112,7 @@ def frozen_form(posting, saved):
     """The application form, read once so every run sees the same one. A form that failed to load is read again."""
     if saved is not None and saved.get("cause") != "read_failed":
         return saved
-    return read_form(posting.get("application_url") or posting["url"])
+    return read_form(application_page(posting))
 
 
 def refresh(path, workspace, drop=()):

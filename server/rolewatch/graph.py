@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from . import application_facts, description_facts, employer
 from .ai_steps import digests, reading_digests
-from .boards.application import Form, read_form
+from .boards.application import Form, application_page, read_form
 from .config import INDEX_WORKSPACE_ID, OPENAI_MODEL
 from .content_hash import digest
 from .countries import COUNTRIES
@@ -303,7 +303,8 @@ def saved_read(runtime, step, read_digest, read, posting=None):
     if store and (saved := store.load(step_digest, read_digest)) is not None:
         return saved, 0
     if attempt.saved_facts_only:
-        fields = description_facts.STEP_FIELDS.get(step, STAGES["application_facts"].fields)
+        fields = {description_facts.INVITATION_STEP: ("work_options",), **description_facts.STEP_FIELDS}.get(
+            step, STAGES["application_facts"].fields)
         return unread_facts(fields, "deferred"), 0
     if not store:
         return read()[0], 1
@@ -337,13 +338,16 @@ def application_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     posting = state["input"]["posting"]
 
     def read(_step):
-        form = attempt_of(runtime).read_form(posting.get("application_url") or posting["url"])
-        if form.state != "read" or not form.questions:
-            # A form that failed to load is an outage on the run. A board with no reader and an empty form are not.
+        form = attempt_of(runtime).read_form(application_page(posting))
+        if form.state != "read":
+            # A form that failed to load is an outage on the run. A board with no reader is not.
             return application_facts.application_facts(form), 0, ["application_facts_unavailable"] * (
                 form.state == "read_failed")
-        return *saved_read(runtime, application_facts.STEP, application_facts.read_key(form),
-                           lambda: (application_facts.application_facts(form), None)), []
+        facts, calls = saved_read(runtime, application_facts.STEP, application_facts.read_key(form),
+                                  lambda: (application_facts.application_facts(form), None)
+                                  ) if form.questions else (application_facts.application_facts(form), 0)
+        # The page's workplace is not part of the questions' saved read.
+        return merge(facts, application_facts.workplace_facts(form)), calls, []
 
     return read_stage(state, runtime, "application_facts", read)
 
@@ -354,19 +358,40 @@ def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     def read(step):
         if step == description_facts.LOCATION_STEP and description_facts.location_silent(posting):
             return PostingFacts(), 0, []
-        return *saved_read(runtime, step, description_facts.read_key(posting, step),
-                           lambda: description_facts.extract(posting, step), posting), []
+        facts, calls = saved_read(runtime, step, description_facts.read_key(posting, step),
+                                  lambda: description_facts.extract(posting, step), posting)
+        if step == description_facts.LOCATION_STEP:
+            facts, confirmations = confirm_invitations(facts)
+            calls += confirmations
+        return facts, calls, []
+
+    def confirm_invitations(facts):
+        """An area only the description gives can keep a job every other source places out of reach. A second narrow
+        read tells an invitation to apply from there from a perk or a slogan, which widens nothing."""
+        read = state.get("stages", {})
+        excluded, excluded_without = (excluded_on({**read, "description_facts": option}, LOCATION_CRITERIA)
+                         for option in (facts, description_facts.uninvited(facts, ())))
+        if excluded or not excluded_without:
+            return facts, 0
+        invited, calls = saved_read(runtime, description_facts.INVITATION_STEP,
+                                    description_facts.invitation_key(posting, facts),
+                                    lambda: (description_facts.invitations(posting, facts), None))
+        # Without the read, as in a preview that only reuses saved ones, the area stands.
+        if invited.work_options.unread_cause:
+            return facts, calls
+        return description_facts.uninvited(facts, invited.work_options.claims), calls
+
+    def excluded_on(stages, criteria):
+        result = check(facts_of({"stages": stages}), settings(state["input"]), unconfirmed_rules({"stages": stages}))
+        return result.outcome == "excluded" and result.criterion in criteria
 
     def location_excludes(facts):
         # Matching drops an opening when its board facts and saved location read exclude it, without the detail
         # read. So a location that excludes it here on those sources, with or without the form, does not buy the
         # detail read either.
         read = {**state.get("stages", {}), "description_facts": facts}
-        for stages in (read, {name: read[name] for name in read if name != "application_facts"}):
-            result = check(facts_of({"stages": stages}), settings(state["input"]), unconfirmed_rules({"stages": stages}))
-            if result.outcome != "excluded" or result.criterion not in INDEX_LOCATION_CRITERIA:
-                return False
-        return True
+        return all(excluded_on(stages, INDEX_LOCATION_CRITERIA) for stages in (
+            read, {name: read[name] for name in read if name != "application_facts"}))
 
     return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()),
                       settled=location_excludes)
@@ -792,7 +817,7 @@ def claim_url(claim: Claim, posting):
     if claim.source == "research":
         return claim.ref
     if claim.source == "application_form":
-        return posting.get("application_url") or posting["url"]
+        return application_page(posting)
     return posting["url"]
 
 

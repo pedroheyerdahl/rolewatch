@@ -23,8 +23,9 @@ _ASHBY_FORM = """query ApiJobPosting($organizationHostedJobsPageName: String!, $
 }"""
 _MAX_FORM_BYTES = 2_000_000
 _GREENHOUSE_HOSTS = {"job-boards.greenhouse.io", "boards.greenhouse.io"}
+_WORKABLE = "apply.workable.com"
 # No reader for Workday, whose questions appear only after sign-in, or SmartRecruiters, whose form API needs a key.
-_APPLICATION_HOSTS = {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co"} | _GREENHOUSE_HOSTS
+_APPLICATION_HOSTS = {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co", _WORKABLE} | _GREENHOUSE_HOSTS
 
 
 def _text(value):
@@ -51,6 +52,8 @@ class Form(BaseModel):
     state: Literal["read", "no_reader", "read_failed"]
     url: str | None = None
     questions: list[Question] = Field(default_factory=list)
+    # Where the employer says the job is worked, on a board whose feed leaves it out.
+    workplace: str | None = None
 
 
 class _LeverQuestions(HTMLParser):
@@ -92,6 +95,8 @@ class _LeverQuestions(HTMLParser):
 def _form_url(host, slug, job_id):
     if host in _GREENHOUSE_HOSTS:
         return f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}?questions=true"
+    if host == _WORKABLE:
+        return f"https://{host}/api/v1/jobs/{job_id}/form"
     suffix = "application" if host == "jobs.ashbyhq.com" else "apply"
     return f"https://{host}/{slug}/{job_id}/{suffix}"
 
@@ -113,6 +118,7 @@ def _read(host, slug, job_id):
     check_provider_access()
     form_url = _form_url(host, slug, job_id)
     failed = Form(state="read_failed", url=form_url)
+    workplace = None
     if host in _GREENHOUSE_HOSTS:
         posting = fetch_json(form_url, timeout=8, max_bytes=_MAX_FORM_BYTES)
         questions = posting.get("questions")
@@ -124,6 +130,15 @@ def _read(host, slug, job_id):
              [option.get("label") for field in question.get("fields") or []
               for option in field.get("values") or []])
             for question in questions
+        )
+    elif host == _WORKABLE:
+        sections = fetch_json(form_url, timeout=8, max_bytes=_MAX_FORM_BYTES)
+        opening = fetch_json(f"https://{host}/api/v2/accounts/{slug}/jobs/{job_id}", timeout=8, max_bytes=_MAX_FORM_BYTES)
+        workplace = opening["workplace"]
+        fields = (
+            (field.get("id"), field.get("label"), field.get("required"),
+             [option.get("value") for option in field.get("options") or []])
+            for section in sections for field in section["fields"]
         )
     elif host == "jobs.ashbyhq.com":
         variables = {"organizationHostedJobsPageName": unquote(slug), "jobPostingId": job_id}
@@ -157,7 +172,7 @@ def _read(host, slug, job_id):
                    [option.get("text") for option in field.get("options") or [] if isinstance(option, dict)])
                   for field_id, field in parser.fields)
     try:
-        return Form(state="read", url=form_url, questions=_questions(fields))
+        return Form(state="read", url=form_url, questions=_questions(fields), workplace=workplace)
     except ValueError:
         # A required question without text is a form that cannot be read. Returning it, not raising, caches it for the day.
         return failed
@@ -168,6 +183,14 @@ def _cached_read(host, slug, job_id, _day):
     return _read(host, slug, job_id)
 
 
+def application_page(posting):
+    """The page a posting is applied to on. Workable's own links leave out the account its public API needs."""
+    kind, _, board, job_id = (posting.get("key", "").split(":") + [""] * 3)[:4]
+    if kind == "workable":
+        return f"https://{_WORKABLE}/{board}/j/{job_id}"
+    return posting.get("application_url") or posting["url"]
+
+
 def form_target(url):
     """The board and posting identifiers for a supported public form."""
     lead = ats_lead(url)
@@ -175,7 +198,8 @@ def form_target(url):
         return None
     board, requisition = lead
     try:
-        job_id = str(int(requisition)) if host in _GREENHOUSE_HOSTS else str(UUID(requisition))
+        job_id = (str(int(requisition)) if host in _GREENHOUSE_HOSTS else requisition.upper() if host == _WORKABLE
+                  else str(UUID(requisition)))
     except ValueError:
         return None
     return host, board["name"], job_id
@@ -190,11 +214,11 @@ def _observed_read(target) -> Form:
         try:
             return _read(*target) if observer else _cached_read(*target, int(time()) // 86400)
         except HTTPError as error:
-            # Greenhouse and Lever address the posting itself, so "not found" means it closed. Ashby's
+            # Greenhouse, Lever and Workable address the posting itself, so "not found" means it closed. Ashby's
             # endpoint is shared by all postings and says a posting closed only with a null jobPosting.
             closed = error.code in (404, 410) and host != "jobs.ashbyhq.com"
             return Form(state="no_reader" if closed else "read_failed", url=_form_url(host, slug, job_id))
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
             return Form(state="read_failed", url=_form_url(host, slug, job_id))
 
     if observer is None:

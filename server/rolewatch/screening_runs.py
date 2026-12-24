@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from . import ai_route, index_version, index_work, job_store, store, workspace_store
 from .boards import workday
-from .boards.application import form_target
+from .boards.application import application_page, form_target
 from .config import model_configured
 from .paid_usage import MONTHLY_RESERVATION_PENDING, PaidUsageLimit
 from .queues import (AUTOMATED, CURRENT_PROFILE_QUESTION, INBOX_OUTCOMES, JOBS, NOT_BLOCKED, OPEN, POSTING_UNVERIFIED,
@@ -595,7 +595,7 @@ def _screening_checkpoint(conn, task, previous_version):
     posting = current["posting"]
     criteria = current["profile"]["criteria"]
     # These readers can find different evidence even while the saved posting is unchanged.
-    if form_target(posting.get("application_url") or posting["url"]) or criteria.get("employer_locations"):
+    if form_target(application_page(posting)) or criteria.get("employer_locations"):
         return None
     previous = conn.execute(f"""SELECT a.result,{SCREENING_INPUT} AS input FROM assessments a
         WHERE a.version=%s AND a.job_id=%s AND a.state='complete' AND a.input IS NOT NULL""",

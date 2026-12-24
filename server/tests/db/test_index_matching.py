@@ -346,6 +346,8 @@ def test_location_filter_and_screening_preserve_the_remote_brazil_twin_in_the_in
         return description_facts.facts_to_save(posting, reading, step)
 
     monkeypatch.setattr(description_facts, "extract", extract)
+    # "Applicants only" invites applicants from there, so the area stands.
+    monkeypatch.setattr(description_facts, "invitations", lambda _posting, facts: facts)
     run()
     assert len(screen()) == 5
     jobs = TestClient(api.app).get("/api/jobs/browse?queue=review").json()["jobs"]

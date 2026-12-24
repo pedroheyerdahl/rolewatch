@@ -24,6 +24,8 @@ VISA_COUNTRIES = {
     "H-1B": "US", "H-1B1": "US", "E-3": "US", "TN": "US", "L-1": "US", "O-1": "US", "OPT": "US", "STEM OPT": "US",
     "CPT": "US", "Green Card": "US", "Tier 2": "GB", "Skilled Worker": "GB", "Subclass 482": "AU", "TSS": "AU",
 }
+# A question offering more countries than this lists them all.
+CLOSED_LIST_COUNTRIES = 60
 VisaType = Literal[(*VISA_COUNTRIES, "other")]
 
 PROMPT = f"""You read the questions of one job application form. For each question, list the requirements it states \
@@ -43,17 +45,20 @@ customer, or partner sites, and travel, are not attendance.
 
 One question can state several requirements, such as being able to work at the listed location or relocate to it. \
 A question that only collects information, such as the applicant's name, links, motivation, salary expectation, \
-how they heard of the role, which office they prefer, or which country they live in, states none. A question that \
-screens out applicants tied to listed countries, such as for sanctions or export controls, states none, and so do \
-its follow-up questions. Whether the form requires an answer does not matter.
+how they heard of the role, or which office they prefer, states none. A question that screens out applicants tied \
+to listed countries, such as for sanctions or export controls, states none, and so do its follow-up questions. \
+Whether the form requires an answer does not matter. Asking which country the applicant lives in or will work from \
+is residency with stated false and no countries, since code reads its options.
 
 For each requirement:
 - countries: the two-letter ISO code of each country this question or its options name for this requirement, empty \
-when it names none. A city or region names no country. Never infer a country from anything else, such as another \
+when it names none. A city or region names no country, so a question that names a region too, such as "the Americas \
+(US, Canada, LATAM)", accepts applicants from elsewhere. Never infer a country from anything else, such as another \
 question or a visa type.
 - elsewhere: true only when the question's own words accept an applicant from another place instead of the \
-countries it names, such as "or an equivalent time zone". False for any other question, including every question \
-about a visa, sponsorship, or immigration status that has no such wording.
+countries it names, such as "or an equivalent time zone", names a region, such as "the US, Canada or LATAM", or \
+names countries only as examples of a time zone, such as "UTC+1 (Spain hours)". False for any other question, \
+including every question about a visa, sponsorship, or immigration status that has no such wording.
 - visas: each visa type or immigration status the question names, as its own entry, using "other" for one not in \
 the allowed values. Empty when it names none.
 - alternatives: the entries of the question's options, copied exactly, that name a way to apply without meeting the \
@@ -96,9 +101,9 @@ def _classify(questions: list[Question]) -> FormRequirements:
 
 def _countries(requirement):
     """The countries the requirement applies to, or [None] when it names none or accepts places beyond them. The right
-    to work in any one of several named countries is enough, so each is its own requirement and `eligibility` takes
-    them as alternatives. Any other requirement of several countries narrows to none. Only a question that names no
-    country and accepts nothing beyond it takes the one country its visa types share."""
+    to work, or living, in any one of several named countries is enough, so each is its own requirement and
+    `eligibility` takes them as alternatives. Any other requirement of several countries narrows to none. Only a
+    question that names no country and accepts nothing beyond it takes the one country its visa types share."""
     codes = set()
     for name in requirement.countries:
         if not (code := country_code(name)):
@@ -107,8 +112,15 @@ def _countries(requirement):
     if not codes:
         codes = {VISA_COUNTRIES.get(visa) for visa in requirement.visas}
         return [None] if requirement.elsewhere or len(codes) != 1 else list(codes)
-    several = len(codes) > 1 and (requirement.kind != "work_authorization" or requirement.alternatives)
+    several = len(codes) > 1 and (requirement.alternatives or requirement.kind not in ("work_authorization", "residency"))
     return [None] if requirement.elsewhere or several else sorted(codes)
+
+
+def _offered(question):
+    """The countries a question about where the applicant lives can be answered with, or none when an answer fits no
+    country, such as "Other" or the code of a US state, or the list is every country."""
+    codes = {country_code(option, allow_iso_code=False) for option in question.options}
+    return [] if None in codes or len(codes) > CLOSED_LIST_COUNTRIES else sorted(codes)
 
 
 def _kept(requirement):
@@ -135,9 +147,10 @@ def requirements(questions: list[Question]) -> dict[str, list[ApplicationRequire
         for requirement in item.requirements:
             if any(" ".join(option.split()) not in question.options for option in requirement.alternatives):
                 raise ValueError("The application requirements reply cites an option the question lacks")
-            if _kept(requirement):
-                for country in _countries(requirement):
-                    kept[(requirement.kind, country)] = ApplicationRequirement(kind=requirement.kind, country=country)
+            countries = _countries(requirement) if _kept(requirement) else (
+                _offered(question) if requirement.kind == "residency" and not requirement.stated else [])
+            for country in countries:
+                kept[(requirement.kind, country)] = ApplicationRequirement(kind=requirement.kind, country=country)
         found[item.id] = list(kept.values())
     return found
 
@@ -145,6 +158,14 @@ def requirements(questions: list[Question]) -> dict[str, list[ApplicationRequire
 def read_key(form: Form) -> str:
     """What the step reads: the form's questions. Forms with the same questions share one saved read."""
     return digest([question.model_dump() for question in form.questions])
+
+
+def workplace_facts(form: Form) -> PostingFacts:
+    """An employer that marks the opening on-site on its own page requires attendance, whatever its ad says."""
+    claims = [Claim[ApplicationRequirement](value=ApplicationRequirement(kind="onsite_attendance"),
+                                            source="application_form", ref="workplace", quote=form.workplace)
+              ] if form.workplace == "on_site" else []
+    return PostingFacts(application_requirements=Fact[ApplicationRequirement](claims=claims))
 
 
 def application_facts(form: Form) -> PostingFacts:

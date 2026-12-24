@@ -399,7 +399,7 @@ def locations(facts, settings) -> list[Location]:
     """One entry per allowed mode the posting describes. With none, one for the locations whose mode no source
     states, such as a bare `Singapore`: where the role can be worked from is the same whatever its mode."""
     options, _ = described_options(facts)
-    allowed = allowed_modes(settings)
+    allowed, home = allowed_modes(settings), settings.residence
     groups = {}
     for claim in options:
         if claim.value.mode in allowed:
@@ -412,16 +412,26 @@ def locations(facts, settings) -> list[Location]:
     # area, such as "All applicants must reside in the United States", still restricts every option.
     scoped = [(claim.source, own_quote(claim.quote)) for claim in options
               if claim.value.mode and claim.value.hiring_area]
-    residency = [(claim, [claim.value.country]) for claim in requirements
-                 if claim.value.kind == "residency"
+    # A question naming several countries accepts someone living in any of them.
+    residency = [(claim, [other.value.country for other in requirements if other.value.kind == "residency"
+                          and (other.source, other.ref, other.quote) == (claim.source, claim.ref, claim.quote)])
+                 for claim in requirements if claim.value.kind == "residency"
                  and not any(source == claim.source and (claim.quote in quote or quote in claim.quote)
                              for source, quote in scoped)]
+    # Where the form accepts applicants from narrows an area it overlaps: an ad open to "Latin America" whose form offers
+    # only Argentina and Mexico hires in those two. One it misses entirely, as the US beside `LATAM`, contradicts it.
+    form_only = [area for claim, area in residency if claim.source == "application_form" and home not in area]
+
+    def admits(area):
+        return (area == "anywhere" or home in area) and not any(
+            area == "anywhere" or set(asked) & set(area) for asked in form_only)
+
     questions = [claim for claim in requirements if claim.value.kind in AUTHORIZATION_KINDS]
     # A location whose source states no mode can dispute the hiring area another source states for an option, as a
     # board's `Latin America` does beside a description's "USA Contractor / 100% Remote".
     disputing = [claim for claim in unmoded if claim.value.hiring_area]
     board = [claim for claim in unmoded if claim.source == "board_field"]
-    home, permitted = settings.residence, {settings.residence, *settings.authorized}
+    permitted = {home, *settings.authorized}
     result = []
     for group in groups.values() or [unmoded]:
         if any(claim.value.hiring_area for claim in group):
@@ -441,7 +451,10 @@ def locations(facts, settings) -> list[Location]:
                 c.value.mode in (None, "remote") and c.value.area_basis != "hiring" and site_bound(c.value)
                 and c.value.hiring_area and any(set(c.value.hiring_area) < region for region in regions))]
         areas = [(claim, area) for claim in group
-                 if (area := claim.value.hiring_area or office_countries(claim.value, options))] + residency
+                 if (area := claim.value.hiring_area or office_countries(claim.value, options))]
+        # An employer's openings for different countries can share one form, so its list of countries never opens an
+        # area the opening itself leaves out.
+        areas += [(claim, area) for claim, area in residency if not areas or len(area) == 1 or home not in area]
         ranges = [claim for claim in group if claim.value.located_utc_range]
         # A permission question cannot close a partial list of eligible locations.
         implied = [] if areas or any(c.value.area_basis == "partial" for c in group) else questions
@@ -458,7 +471,7 @@ def locations(facts, settings) -> list[Location]:
                       or claim.value.worksite_countries or office_countries(claim.value, options) for claim in sites)
         result.append(Location(
             areas=[claim for claim, _ in areas], ranges=ranges, implied=implied,
-            out_areas=[claim for claim, area in areas if area != "anywhere" and home not in area],
+            out_areas=[claim for claim, area in areas if not admits(area)],
             out_ranges=[claim for claim in ranges if not inside(home, claim.value.located_utc_range)],
             out_implied=[] if any(claim.value.country in permitted for claim in implied) else implied,
             contradicted=contradicted(home, areas, ranges),

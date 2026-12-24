@@ -1,7 +1,4 @@
 {
- "application_facts": {
-  "incident-greenhouse-worksites-attendance-form#1": "Expected the attendance requirement; the first of three runs misses it. Owner: screening."
- },
  "screening": {
   "tiered-usd-pay": "Expected excluded for pay below the minimum; the replay keeps it visible with pay unknown. Failing since 2026-12-09. Owner: screening."
  },

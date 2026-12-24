@@ -142,7 +142,9 @@ still needs it, headquarters research on the employer's own pages. After each st
 the facts read so far with the saved settings in code. A clear conflict publishes the
 exclusion at that stage. A conflict on a fact the description also reads (location,
 pay, employment type, payroll, headquarters) first waits for the description, which can
-offer another option, a broader hiring area or the candidate's own pay range. A remote
+offer another option, a broader hiring area or the candidate's own pay range. When only
+that broader area keeps the opening, a second narrow read confirms the passage invites
+applicants from there and is not a perk or a slogan. A remote
 label does not settle a remote-only search until the application form is read, since the
 form can require office days. Each fact stage saves what it read per
 posting version for every workspace and the job index, so a posting's description is

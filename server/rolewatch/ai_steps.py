@@ -52,6 +52,10 @@ STEPS = {
         "description_facts.LABEL_WORDS", "description_facts.PART_QUALIFIERS", "description_facts.REQUIREMENT_WORDS",
         "description_facts.PLACE_QUALIFIERS", "countries.REGIONS", "countries.COUNTRY_CODES_BY_NAME",
     ),
+    "location_invitation": (
+        "description_facts.INVITATION_PROMPT", "description_facts.Invitations", "description_facts.MODEL",
+        "description_facts.INVITATION_EFFORT",
+    ),
     "description_facts": (
         "description_facts.DETAIL_PROMPT", "description_facts.DetailReading", "description_facts.MODEL",
         "description_facts.DETAIL_EFFORT",

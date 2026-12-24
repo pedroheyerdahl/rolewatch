@@ -1,0 +1,1 @@
+{"parsed":{"questions":[{"id":"questions[0]","requirements":[{"kind":"residency","countries":["AR","MX","UY"],"elsewhere":false,"visas":[],"alternatives":[],"stated":false,"cadence":null}]}]},"input_tokens":1170,"output_tokens":179,"dollars":0.00010147,"latency_ms":1644.617283999878,"parsing_error":null,"raw":null,"raw_parsed_model":false,"raised":false}

@@ -459,6 +459,24 @@ def test_a_residency_requirement_places_every_option():
     assert (result.outcome, result.criterion) == ("excluded", "residence")
 
 
+@pytest.mark.parametrize("area, asked, outcome", [
+    # A form that accepts some of the countries an ad opens to hires in those.
+    (REGIONS["latin america"], ["AR", "UY"], "excluded"), ("anywhere", ["AR", "UY"], "excluded"),
+    # Living in any country the question names is enough.
+    (REGIONS["latin america"], ["AR", "BR"], "continue"),
+    # One form serves openings for different countries, so its list does not open this one to the residence.
+    (["DE"], ["AR", "BR"], "excluded"),
+    # A form that misses the ad's whole area contradicts it, and code cannot tell which is right.
+    (REGIONS["latin america"], ["US"], "continue"),
+])
+def test_a_forms_countries_narrow_an_area_they_overlap(area, asked, outcome):
+    quote = "Which country do you live in?"
+    result = decide(REMOTE_BR, work_options=fact(option("remote", "description", hiring_area=area)),
+                    application_requirements=fact(*(
+                        claim({"kind": "residency", "country": code}, "application_form", quote) for code in asked)))
+    assert result.outcome == outcome
+
+
 def test_a_relocation_requirement_never_excludes():
     result = decide(REMOTE_BR, work_options=fact(option("remote", hiring_area=["BR"])),
                     application_requirements=fact(requirement("relocation", "US")))
