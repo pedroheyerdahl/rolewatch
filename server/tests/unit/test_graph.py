@@ -209,14 +209,16 @@ def test_a_board_location_conflict_stands_when_a_spending_limit_defers_the_descr
 PERK = "Work from anywhere in the world."
 
 
-@pytest.mark.parametrize(("place", "invited", "asked", "outcome"), [
+@pytest.mark.parametrize(("place", "form", "invited", "asked", "outcome"), [
     # The board hires in Germany alone, so whether the passage invites applicants decides the job.
-    ("Germany", [], 1, "excluded"), ("Germany", [1], 1, "strong"),
+    ("Germany", None, [], 1, "excluded"), ("Germany", None, [1], 1, "strong"),
+    # The same when only the form names a country.
+    (None, "US", [], 1, "excluded"),
     # The board already admits the candidate, so nothing is asked.
-    ("Brazil", [], 0, "strong"),
+    ("Brazil", None, [], 0, "strong"),
 ])
-def test_a_passage_that_alone_keeps_a_job_must_invite_applicants(monkeypatch, model, reads, place, invited, asked,
-                                                                 outcome):
+def test_a_passage_that_alone_keeps_a_job_must_invite_applicants(monkeypatch, model, reads, place, form,
+                                                                 invited, asked, outcome):
     questions = []
 
     def invoke(_model, _prompt, payload, *, step):
@@ -226,7 +228,10 @@ def test_a_passage_that_alone_keeps_a_job_must_invite_applicants(monkeypatch, mo
     monkeypatch.setattr(description_facts, "structured_model", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(description_facts, "invoke_openai", invoke)
     reads["facts"] = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": "anywhere"}, PERK)})
-    board = {"workplaceType": "remote", "categories": {"location": place}}
+    monkeypatch.setattr(application_facts, "application_facts", lambda _form: PostingFacts.model_validate(
+        {"application_requirements": claim({"kind": "work_authorization", "country": form}, "Can you work in the US?",
+                                           "application_form")} if form else {}))
+    board = {"workplaceType": "remote"} | ({"categories": {"location": place}} if place else {})
     result = screen(opening(board, description=f"{PERK} {DUTY}"))["result"]
     assert result["outcome"] == outcome
     assert questions == [(description_facts.INVITATION_STEP, [PERK])] * asked

@@ -367,24 +367,27 @@ def description_stage(state: State, runtime: Runtime[ScreeningAttempt]):
     def confirm_invitations(facts):
         """An area only the description gives can keep a job every other source places out of reach. A second narrow
         read tells an invitation to apply from there from a perk or a slogan, which widens nothing."""
-        without = description_facts.uninvited(facts, ())
-        if attempt_of(runtime).saved_facts_only or not location_excludes(without) or location_excludes(facts):
+        read = state.get("stages", {})
+        excluded, excluded_without = (excluded_on({**read, "description_facts": option}, LOCATION_CRITERIA)
+                         for option in (facts, description_facts.uninvited(facts, ())))
+        if attempt_of(runtime).saved_facts_only or excluded or not excluded_without:
             return facts, 0
         invited, calls = saved_read(runtime, description_facts.INVITATION_STEP,
                                     description_facts.invitation_key(posting, facts),
                                     lambda: (description_facts.invitations(posting, facts), None))
         return description_facts.uninvited(facts, invited.work_options.claims), calls
 
+    def excluded_on(stages, criteria):
+        result = check(facts_of({"stages": stages}), settings(state["input"]), unconfirmed_rules({"stages": stages}))
+        return result.outcome == "excluded" and result.criterion in criteria
+
     def location_excludes(facts):
         # Matching drops an opening when its board facts and saved location read exclude it, without the detail
         # read. So a location that excludes it here on those sources, with or without the form, does not buy the
         # detail read either.
         read = {**state.get("stages", {}), "description_facts": facts}
-        for stages in (read, {name: read[name] for name in read if name != "application_facts"}):
-            result = check(facts_of({"stages": stages}), settings(state["input"]), unconfirmed_rules({"stages": stages}))
-            if result.outcome != "excluded" or result.criterion not in INDEX_LOCATION_CRITERIA:
-                return False
-        return True
+        return all(excluded_on(stages, INDEX_LOCATION_CRITERIA) for stages in (
+            read, {name: read[name] for name in read if name != "application_facts"}))
 
     return read_stage(state, runtime, "description_facts", read, parts=tuple(description_facts.STEP_FIELDS.items()),
                       settled=location_excludes)
