@@ -1190,10 +1190,14 @@ LEVEL_WORDS = {
 }
 
 
+def levels_in(text, patterns=LEVEL_WORDS):
+    return {level for level, pattern in patterns.items() if re.search(pattern, text, re.I)}
+
+
 def level_in(quote):
     """The one ladder level whose words the quote holds. Words of two levels, or none, state no level."""
-    found = [level for level, pattern in LEVEL_WORDS.items() if re.search(pattern, quote, re.I)]
-    return found[0] if len(found) == 1 else None
+    found = levels_in(quote)
+    return found.pop() if len(found) == 1 else None
 
 
 TITLE_ROLE = r"(?:engineer|developer|scientist|analyst|designer|programmer)"
@@ -1213,16 +1217,14 @@ TITLE_LEVELS = {
 def with_title_level(board: PostingFacts, title: str) -> PostingFacts:
     """The board's facts with the level its job title names. A level word such as "Senior" wins over a grade such as
     "II", and a title with words of two levels, such as "Junior/Mid", names a range, so no level."""
-    named = {level for level, pattern in LEVEL_WORDS.items() if re.search(pattern, title, re.I)}
+    named = levels_in(title)
     if named and re.search(r"\bmid\b", title, re.I):
         named.add("mid")
-    if not named:
-        named = {level for level, pattern in TITLE_LEVELS.items() if re.search(pattern, title, re.I)}
+    named = named or levels_in(title, TITLE_LEVELS)
     if len(named) != 1:
         return board
-    level = named.pop()
     return board.model_copy(update={"role_level": Fact(claims=[
-        Claim(value=level, source="board_field", ref="title", quote=title)])})
+        Claim(value=named.pop(), source="board_field", ref="title", quote=title)])})
 
 
 def readings(reading: LocationReading | DetailReading):
