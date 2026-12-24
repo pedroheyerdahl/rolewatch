@@ -25,7 +25,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, UTC
 from time import monotonic
 
-from . import ai_steps, discovery_store, employer, index_dedup, index_text, read_reuse, store
+from . import ai_steps, discovery_store, employer, index_dedup, index_text, index_work, read_reuse, store
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event
 
@@ -374,6 +374,8 @@ def retention_tick():
     if last is not None and last["created_at"] > datetime.now(UTC) - RUN_INTERVAL:
         return
     employer.expire_pages()
+    with db(control=True) as conn:
+        index_work.shrink_queue_index(conn)
     card = trim(store.check_worker_stopping, apply=enabled(),
                 steps=[step for step in STEPS if not (swept and step in SWEEPS)])
     with db(control=True) as conn:

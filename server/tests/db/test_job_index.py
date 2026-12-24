@@ -277,6 +277,25 @@ def test_texts_keep_reading_frames_written_before_and_with_a_trained_dictionary(
             plain: "Written before any dictionary.", empty: "", **dict(zip(digests, texts[:50], strict=True))}
 
 
+def test_the_drained_queue_gives_its_index_space_back(boards, monkeypatch):
+    def shrunk():
+        with store.db(control=True) as conn:
+            index_work.shrink_queue_index(conn)
+        return index_rows("SELECT pg_relation_size('rolewatch_index.opening_work_pkey') AS n")[0]["n"] < 100_000
+
+    with store.connect(autocommit=True) as conn:
+        conn.execute("""INSERT INTO rolewatch_index.opening_work (job,opening_id)
+                        SELECT 'locations',n FROM generate_series(1,20000) n""")
+        conn.execute("DELETE FROM rolewatch_index.opening_work WHERE opening_id<>7")
+        conn.execute("VACUUM rolewatch_index.opening_work")
+    assert not shrunk()  # Little to gain.
+    monkeypatch.setattr(index_work, "QUEUE_INDEX_SLACK", 0)
+    with store.db(control=True) as conn:
+        conn.execute("SELECT FROM rolewatch_index.opening_work")
+        assert not shrunk()  # A job is using the queue.
+    assert shrunk()
+
+
 def test_retention_deletes_saved_reads_of_retired_steps_after_a_grace_period(boards, monkeypatch):
     ensure_search_indexes()
     current = ai_steps.digests()["description_facts"]
