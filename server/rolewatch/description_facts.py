@@ -1196,6 +1196,17 @@ def level_in(quote):
     return found[0] if len(found) == 1 else None
 
 
+def with_title_level(board: PostingFacts, title: str) -> PostingFacts:
+    """The board's facts with the level its job title names. A title that opens with "Middle" names the mid level,
+    except in a compound such as "Middle East" or "Middle Market". One such as "Junior/Mid" names a range, so no level."""
+    named = re.sub(r"^\s*middle\b(?!\s+(?:east|market|office|back|mile|school))", "mid-level", title, flags=re.I)
+    level = level_in(named)
+    if level is None or level != "mid" and re.search(r"\bmid\b", title, re.I):
+        return board
+    return board.model_copy(update={"role_level": Fact(claims=[
+        Claim(value=level, source="board_field", ref="title", quote=title)])})
+
+
 def readings(reading: LocationReading | DetailReading):
     """Each item the model returned, under the PostingFacts field it states."""
     for name in type(reading).model_fields:

@@ -213,10 +213,11 @@ export const settingsMessages = {
       'Las sugerencias sustituyen los puestos y responsabilidades de este formulario. Puedes editarlos antes de guardar.',
     ],
   'Seniority level': ['Nível de senioridade', 'Nivel de experiencia'],
-  'Choose levels to prioritize. Jobs at other or unclear levels can still appear.': [
-    'Escolha os níveis a priorizar. Vagas de outros níveis ou com nível indefinido ainda podem aparecer.',
-    'Elige los niveles que quieres priorizar. También pueden aparecer vacantes de otros niveles o con nivel poco claro.',
-  ],
+  'Jobs that state a level below your lowest choice are hidden. Higher or unclear levels can still appear.':
+    [
+      'Vagas que informam um nível abaixo do menor que você escolheu ficam ocultas. Níveis mais altos ou indefinidos ainda podem aparecer.',
+      'Se ocultan las vacantes que indican un nivel inferior al más bajo que elegiste. Aún pueden aparecer niveles superiores o poco claros.',
+    ],
   'Where you can work': ['Onde você pode trabalhar', 'Dónde puedes trabajar'],
   'Country of residence': ['País de residência', 'País de residencia'],
   'Choose a country': ['Escolha um país', 'Elige un país'],

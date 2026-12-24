@@ -183,6 +183,17 @@ def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, rea
     assert (result["model_calls"], reads["description"], model.calls) == (3, 2, [])
 
 
+def test_a_title_below_the_target_levels_hides_the_opening_before_the_fit_step(model, reads):
+    profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["senior"]}}
+    # A location the job also fails decides first, which skips the paid detail read.
+    for place, workplace, criterion, read in (("Austin, TX", "onsite", "work_arrangements", 1),
+                                              ("Brazil", "remote", "target_levels", 2)):
+        reads["description"] = 0
+        board = {"workplaceType": workplace, "categories": {"location": place}}
+        result = screen(opening(board, title="Junior Data Engineer"), profile)["result"]
+        assert (result["screening_criterion"], reads["description"], model.calls) == (criterion, read, [])
+
+
 @pytest.mark.parametrize(("board", "criteria", "criterion"), [
     ({"workplaceType": "remote",
       "salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}},
@@ -458,7 +469,7 @@ def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
     reads["facts"] = PostingFacts.model_validate({"role_level": claim("senior", DUTY)})
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}})
     first = screen(posting, saved_facts=store)
-    changed = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["staff_principal"]}}
+    changed = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["senior"]}}
     second = screen(posting, changed, saved_facts=store)
     assert reads["description"] == 2
     assert (first["result"]["model_calls"], second["result"]["model_calls"]) == (4, 2)

@@ -38,6 +38,11 @@ export const jobMessages = {
       'A maioria das vagas publica salário abaixo do seu mínimo ({count} de {total}). Reduza o mínimo se tiver flexibilidade.',
       'La mayoría de las ofertas publica un salario por debajo de tu mínimo ({count} de {total}). Baja tu mínimo si tienes flexibilidad.',
     ],
+  'Most jobs are below the seniority levels you chose ({count} of {total}). Add a lower level if you’re open to it.':
+    [
+      'A maioria das vagas está abaixo dos níveis de senioridade que você escolheu ({count} de {total}). Adicione um nível mais baixo se aceitar.',
+      'La mayoría de las ofertas está por debajo de los niveles de experiencia que elegiste ({count} de {total}). Añade un nivel más bajo si te sirve.',
+    ],
   'Most jobs offer a different employment type ({count} of {total}). Add more employment types if they work for you.':
     [
       'A maioria das vagas oferece outro tipo de contratação ({count} de {total}). Adicione mais tipos de contratação se servirem para você.',
@@ -72,6 +77,7 @@ export const jobMessages = {
   'Edit payroll setting': ['Editar contratação local', 'Editar nómina local'],
   'Edit headquarters': ['Editar sedes', 'Editar sedes'],
   'Edit minimum pay': ['Editar salário mínimo', 'Editar salario mínimo'],
+  'Edit seniority levels': ['Editar níveis de senioridade', 'Editar niveles de experiencia'],
   'Edit employment types': ['Editar tipos de contratação', 'Editar tipos de contrato'],
   'Edit languages': ['Editar idiomas', 'Editar idiomas'],
   'Edit search targets': ['Editar objetivos da busca', 'Editar objetivos de búsqueda'],
@@ -88,6 +94,10 @@ export const jobMessages = {
   'The opening rules out your selected employment types.': [
     'A vaga não oferece os tipos de contratação que você escolheu.',
     'La oferta no ofrece los tipos de contrato que elegiste.',
+  ],
+  'The opening is for a lower level than the ones you chose.': [
+    'A vaga é para um nível abaixo dos que você escolheu.',
+    'La oferta es para un nivel inferior a los que elegiste.',
   ],
   'The published comparable annual maximum is below your minimum.': [
     'O teto anual equivalente publicado fica abaixo do seu mínimo.',
@@ -164,6 +174,7 @@ export const jobMessages = {
   'the employer': ['a empresa', 'la empresa'],
   'the posting language': ['o idioma da vaga', 'el idioma de la oferta'],
   'the employment type': ['o tipo de contratação', 'el tipo de contratación'],
+  'the seniority level': ['o nível de senioridade', 'el nivel de experiencia'],
   'the pay': ['a remuneração', 'el sueldo'],
   'the work arrangement': ['o modelo de trabalho', 'la modalidad de trabajo'],
   'where the role hires': ['onde a vaga contrata', 'dónde contrata la oferta'],
