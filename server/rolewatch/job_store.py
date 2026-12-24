@@ -124,6 +124,18 @@ def review_fingerprint(posting, facts, pay):
     return f"{terms_key}:{body_key}"
 
 
+# The date an ad says it went up, as `Posted On: 15-12-2026` or `Date Posted: November 25, 2026`. Only a labelled date
+# counts, since another one can be the day the job starts.
+_POSTING_DATE = re.compile(r"""\b(?:(?:date\s+)?post(?:ed|ing)(?:\s+(?:on|date))?|date\s+of\s+posting)\s*(?:[:-]\s*)?
+    (?:\d{1,4}[-/.]\d{1,2}[-/.]\d{2,4}|[a-z]{3,9}\.?\s\d{1,2},?\s\d{4}|\d{1,2}\s[a-z]{3,9},?\s\d{4})\b""", re.I | re.X)
+
+
+def undated_digest(description):
+    """The digest of a text without the date it was posted, or None when it states none: a repost changes only that."""
+    undated = _POSTING_DATE.sub("", description)
+    return index_text.digest(undated) if undated != description else None
+
+
 def posting_employer_key(posting: dict) -> str:
     """The registry key of a posting's employer: the one an index posting carries, whatever name it shows."""
     return posting.get("employer_key") or employer_key(posting.get("company"))
@@ -345,12 +357,12 @@ def _save_job_card(conn, current, card, *, job_id, version, dates):
         return current["current_version"]
     return conn.execute(
         f"""INSERT INTO jobs(id,title,company,employer_key,url,current_version,posting,description_digest,
-                             posting_published,review_fingerprint)
+                             undated_digest,posting_published,review_fingerprint)
            VALUES (%(id)s,%(title)s,%(company)s,%(employer_key)s,%(url)s,%(version)s,%(posting)s,
-                   %(description_digest)s,{PUBLISHED_AT},%(review_fingerprint)s)
+                   %(description_digest)s,%(undated_digest)s,{PUBLISHED_AT},%(review_fingerprint)s)
            ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
            employer_key=excluded.employer_key,url=excluded.url,posting=excluded.posting,
-           description_digest=excluded.description_digest,
+           description_digest=excluded.description_digest,undated_digest=excluded.undated_digest,
            posting_published=COALESCE(excluded.posting_published,jobs.posting_published),
            review_fingerprint=excluded.review_fingerprint
            RETURNING current_version""",
@@ -364,7 +376,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     raw = posting.get("raw") or {}
     dates = Jsonb({key: raw.get(key) for key in ("publishedAt", "first_published")})
     current = conn.execute(f"""SELECT current_version,previous_assessment_version,status,title,company,employer_key,
-                                      url,posting,description_digest,review_fingerprint,posting_published,
+                                      url,posting,description_digest,undated_digest,review_fingerprint,
+                                      posting_published,
                                       COALESCE({PUBLISHED_AT},posting_published) AS next_published
                                FROM jobs WHERE id=%(id)s FOR UPDATE""", {"id": job_id, "dates": dates}).fetchone()
     decided = current is not None and current["status"] != "Not applied yet"
@@ -393,7 +406,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
         index_text.save(conn, [posting["description"]])
     card = {"title": posting["title"], "company": posting["company"], "employer_key": employer,
             "url": posting["url"], "posting": stored, "description_digest": description,
-            "review_fingerprint": fingerprint}
+            "undated_digest": undated_digest(posting["description"]), "review_fingerprint": fingerprint}
     current_version = _save_job_card(conn, current, card, job_id=job_id, version=version, dates=dates)
     if decided:
         return False

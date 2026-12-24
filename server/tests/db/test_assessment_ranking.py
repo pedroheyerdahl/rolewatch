@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch.api_jobs import TITLE_CLOSENESS
 from rolewatch.evals.targets.screening import title_closeness
-from rolewatch.queues import INBOX_FILTER, REVIEW_JOBS
+from rolewatch.queues import AD_TEXT, INBOX_FILTER, REVIEW_JOBS
 from rolewatch.workspace_store import profile_data, save_profile
 
 
@@ -118,7 +118,9 @@ def test_an_opening_listed_several_times_is_one_card_and_records_the_selected_ap
     run, ids = enqueue_run(conn, "search"), []
     for i, (title, place, arrangement, scope, score) in enumerate(ads):
         post = {**POSTING, "key": f"review:{i}", "title": title, "company": "Review fixture", "location": place,
-                "url": f"https://example.test/jobs/{i}", "application_url": None, "description": duties,
+                "url": f"https://example.test/jobs/{i}", "application_url": None,
+                # A repost can state a new posting date in the same text.
+                "description": f"{duties} Posted On: {15 + i}-12-2026",
                 "raw": {"publishedAt": f"2025-01-{9 - i:02d}"}}
         job_id = ingest_fixture(conn, post, profile, run)[0]
         ids.append(job_id)
@@ -172,5 +174,7 @@ def test_the_inbox_looks_its_jobs_and_results_up_by_index(conn):
     plan = "\n".join(row["QUERY PLAN"] for row in conn.execute(
         f"EXPLAIN SELECT a.result {REVIEW_JOBS} WHERE {INBOX_FILTER}"))
     assert "using jobs_seen on jobs j" in plan
+    lookup = conn.execute(f"EXPLAIN SELECT j.id FROM jobs j WHERE {AD_TEXT}=%s", (b"text",)).fetchone()["QUERY PLAN"]
+    assert "using jobs_ad_text on jobs j" in lookup
     # A join that row-level security can't trust becomes a filter over every result of the workspace.
     assert any("Index Cond" in line and "version = CASE" in line for line in plan.splitlines()), plan

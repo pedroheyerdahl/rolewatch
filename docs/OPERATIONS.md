@@ -497,13 +497,12 @@ ranges, outside crawl windows, and sign them right after with a one-off process
 running `index_dedup.sign_openings` (the worker alone signs about 1k a minute; until
 re-signed, a posting shows its own company and key). An opening whose key changes is
 compared again, with the newer openings under its new keys. For the
-accent and `(K/M)` / `(m/v)` change (role keys with a non-ASCII letter or a lone `k`
-or `v` word, which only an unstripped gender tag leaves):
+change that drops a last word for a job ad (role keys that still end in it, about 1,000 openings):
 
 ```sql
 UPDATE rolewatch_index.openings SET signed_version_id=NULL
 WHERE id >= :start AND id < :start + 50000 AND state<>'merged'
-  AND (role_key ~ '[^[:ascii:]]' OR role_key ~ '(^| )[kv]( |$)');
+  AND role_key ~ ' (job|allas)$';
 -- run once per range, :start = 0, 50000, ... up to max(id)
 ```
 

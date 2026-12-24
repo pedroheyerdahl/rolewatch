@@ -13,8 +13,8 @@ from . import application_stats, index_text, screening_runs
 from .api_responses import (ApplicationReport, ApplicationSaved, JobBrowse, JobDetail, JobMetadata, JobQueueCounts,
                             Restored, ScreeningFeedback, SkillAnalysis, SkillReport, Skipped)
 from .config import model_configured
-from .queues import (APPLICATIONS, ASSESSED_LOCATION_JOIN, CURRENT_PROFILE_QUESTION, DECIDED, INBOX_CANDIDATE, INBOX_FILTER,
-                     JOBS, LOCATION_SCOPE, NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K,
+from .queues import (AD_TEXT, APPLICATIONS, ASSESSED_LOCATION_JOIN, CURRENT_PROFILE_QUESTION, DECIDED, INBOX_CANDIDATE,
+                     INBOX_FILTER, JOBS, LOCATION_SCOPE, NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K,
                      REVIEW_GROUP_KEY, REVIEW_JOBS, SCREENED_OUT, SKIPPED, VISIBLE, review_ads)
 from .job_store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, STATUSES, UNDONE_DECISION_EVENTS,
                         record_status)
@@ -326,7 +326,7 @@ def job_detail(conn, job_id):
                    {JOB_TEXT} AS description,
                    j.posting_clicked_at, j.application_prompt_dismissed,
                    (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
-                   CASE WHEN j.status='Not applied yet' THEN j.description_digest END AS review_text,
+                   CASE WHEN j.status='Not applied yet' THEN {AD_TEXT} END AS review_text,
                    CASE WHEN j.posting->>'tracker_import' IS DISTINCT FROM 'true'
                           OR j.url IS DISTINCT FROM j.posting->>'application_url' THEN NULLIF(j.url,'') END AS posting_url,
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,

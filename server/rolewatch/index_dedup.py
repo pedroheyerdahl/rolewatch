@@ -86,6 +86,9 @@ _GENDER = re.compile(r"\(\s*(?:all genders|(?:[mwfhdxnkv]|div)(?:\s*/\s*(?:[mwfh
 # Auditor` and `ISO 9001 Auditor` are two roles and `Intern 2027` and `Intern 2026` two cohorts.
 _REQUISITION = re.compile(r"\b(?:req(?:uisition)?\s*id|job\s*id|ref|req|id)\b\s*[:#.]?\s*[\w-]*\d[\w-]*"
                           r"|\b(?=[\w-]*[a-z])(?=[\w-]*\d{4,})[\w-]+\b|\b\d{6,}\b", re.I)
+# Words a site ends every title with to say it is a job ad: `Senior LLM Engineer job` is `Senior LLM Engineer állás` on
+# the same employer's Hungarian site.
+_AD_WORDS = {"job", "allas"}
 _ABBREVIATIONS = {"sr": "senior", "snr": "senior", "jr": "junior"}
 
 
@@ -103,8 +106,8 @@ def _title_parts(title):
     """A title's role, the cities and countries its place parts name, and the modes they state.
 
     The role is the title's words without case, accents or form, the place and mode parts a board appends, gender
-    tags or requisition numbers. Seniority words stay, spelled one way. Place and mode parts still tell openings
-    apart, so they are returned to be compared with the board's."""
+    tags, requisition numbers or a last word for a job ad. Seniority words stay, spelled one way. Place and mode parts
+    still tell openings apart, so they are returned to be compared with the board's."""
     title = unicodedata.normalize("NFKC", title or "")
     title = _REQUISITION.sub(" ", _GENDER.sub(" ", title))
     pieces = [piece for index, piece in enumerate(_TITLE_PART.split(title)) if not index % 2 and piece.strip()]
@@ -126,6 +129,8 @@ def _title_parts(title):
             role.append(piece)
     # `+` and `#` after a word name a language: C++ and C# are two roles.
     words = re.findall(r"\w+[+#]*", folded(" ".join(role)))
+    if len(words) > 1 and words[-1] in _AD_WORDS:
+        words.pop()
     return " ".join(_ABBREVIATIONS.get(word, word) for word in words), cities, countries, modes
 
 

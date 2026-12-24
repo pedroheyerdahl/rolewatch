@@ -8,7 +8,7 @@ from psycopg.rows import dict_row
 from . import index_store, index_text, index_version
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID
 from .employer_names import employer_key
-from .job_store import UNTOUCHED, keep_one_job
+from .job_store import UNTOUCHED, keep_one_job, undated_digest
 from .store import SCHEMA_LOCK, WORKER_SLOT_LOCK, WORKER_SLOT_POLL_SECONDS, db
 from .workspace_store import initialize_workspace
 
@@ -569,12 +569,32 @@ def _drop_retired_search_indexes(conn, _version):
                     rolewatch_index.posting_versions_embedding_key""")
 
 
+def _undated_texts(conn, _version):
+    _rewrite_settings(conn)
+    undated = []
+    with conn.cursor(name="texts", row_factory=dict_row) as texts:
+        texts.execute("""SELECT digest,body FROM rolewatch_index.texts t
+                         WHERE EXISTS (SELECT FROM jobs j WHERE j.description_digest=t.digest)""")
+        while rows := texts.fetchmany(VERSIONS_PER_COPY):
+            for row, text in zip(rows, index_text.decode_all(conn, [row["body"] for row in rows]), strict=True):
+                if digest := undated_digest(text):
+                    undated.append((row["digest"], digest))
+    # The column comes last, so its lock on jobs lasts only as long as the update.
+    conn.execute("ALTER TABLE jobs ADD COLUMN undated_digest bytea")
+    conn.execute("""UPDATE jobs j SET undated_digest=u.undated
+                    FROM unnest(%s::bytea[],%s::bytea[]) AS u(digest,undated) WHERE j.description_digest=u.digest""",
+                 ([digest for digest, _ in undated], [digest for _, digest in undated]))
+    # The job page finds an ad's other copies by this value (queues.AD_TEXT).
+    conn.execute("""CREATE INDEX jobs_ad_text ON jobs
+                    ((CASE WHEN undated_digest IS NULL THEN description_digest ELSE undated_digest END))""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
               (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
               (90, _output_versioned_facts), (91, _drop_revisions), (92, _seen_jobs), (93, _posting_codes),
               (94, _packed_versions), (95, _numbered_versions), (96, _digest_bytes),
-              (97, _seen_through), (98, _drop_retired_search_indexes))
+              (97, _seen_through), (98, _drop_retired_search_indexes), (99, _undated_texts))
 SCHEMA_POLL_SECONDS = 2
 # Railway gives the API's pre-deploy migration 1,200 seconds (preDeployTimeoutSeconds). It waits this long for the old
 # worker to drain (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, 120) and for the worker's build if it lags the API's.

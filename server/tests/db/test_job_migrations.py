@@ -206,3 +206,17 @@ def test_the_reshape_keeps_every_version_and_what_names_it(unmigrated_database, 
     assert len(index_rows("SELECT FROM rolewatch_index.saved_facts WHERE read_digest=%s", bytes.fromhex("d" * 64))) == 2
     # New versions are numbered after the copied ones.
     assert index_rows("SELECT nextval('rolewatch_index.posting_versions_id_seq') AS id")[0]["id"] > max(ids.values())
+
+
+def test_the_upgrade_drops_only_a_labelled_posting_date_from_saved_texts(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as before:
+        before.setattr(migrations, "MIGRATIONS", tuple(entry for entry in migrations.MIGRATIONS if entry[0] < 99))
+        migrations.migrate(provision_local=True)
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        for text in ("Posted On:\n15-12-2026 Apply.", "Starts 15-12-2026"):
+            conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest)
+                            VALUES (%s,'Engineer','Acme','','now','{}',%s)""", (text, index_text.save(conn, [text])[0]))
+
+    migrations.migrate(provision_local=True)
+    assert index_rows("SELECT undated_digest FROM jobs ORDER BY id") == [
+        {"undated_digest": index_text.digest(" Apply.")}, {"undated_digest": None}]

@@ -160,9 +160,10 @@ def test_work_modes_two_titles_state_can_conflict():
     ("Contrôleur retour clients H/F", "controleur retour clients", set(), set()),
     ("Pracownik Działu Dostaw (K/M)", "pracownik działu dostaw", set(), set()),
     ("Medewerker Klantenservice (m/v)", "medewerker klantenservice", set(), set()),
+    ("Senior LLM Engineer állás", "senior llm engineer", set(), set()),
 ], ids=["gender tag", "abbreviation and mode", "requisition", "cohort year", "city part", "country part", "unit",
         "language sign", "specialty", "div gender tag", "standard number", "labelled reference", "accents",
-        "polish gender tag", "dutch gender tag"])
+        "polish gender tag", "dutch gender tag", "ad word"])
 def test_a_title_role_drops_what_names_no_role(title, role, cities, countries):
     assert index_dedup.title_role(title) == (role, cities, countries)
 
