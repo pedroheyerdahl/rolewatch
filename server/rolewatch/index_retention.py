@@ -378,6 +378,8 @@ def shrink_queue_index():
         conn.execute("SET LOCAL lock_timeout = '5s'")
         try:
             with conn.transaction():
+                # REINDEX locks the table, then the index: a job that read the queue and then deletes from it would deadlock.
+                conn.execute("LOCK TABLE rolewatch_index.opening_work IN ACCESS EXCLUSIVE MODE")
                 conn.execute("REINDEX INDEX rolewatch_index.opening_work_pkey")
         except LockNotAvailable:
             event("queue_index_busy", index_bytes=size["index_bytes"])

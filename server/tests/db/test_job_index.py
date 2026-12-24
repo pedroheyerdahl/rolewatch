@@ -292,6 +292,10 @@ def test_the_drained_queue_gives_its_index_space_back(boards, monkeypatch):
     index_retention.shrink_queue_index()
     assert index_bytes() == grown  # Little to gain.
     monkeypatch.setattr(index_retention, "QUEUE_INDEX_SLACK", 0)
+    with store.db(control=True) as conn:
+        conn.execute("SELECT FROM rolewatch_index.opening_work")
+        index_retention.shrink_queue_index()  # A job is using the queue.
+    assert index_bytes() == grown
     index_retention.shrink_queue_index()
     assert index_bytes() < grown / 10
     assert index_rows("SELECT opening_id FROM rolewatch_index.opening_work") == [{"opening_id": 7}]
