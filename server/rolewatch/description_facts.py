@@ -1207,6 +1207,23 @@ def with_title_level(board: PostingFacts, title: str) -> PostingFacts:
         Claim(value=level, source="board_field", ref="title", quote=title)])})
 
 
+# A clearance the US government grants. "Secret" alone can be another country's level.
+US_CLEARANCE = re.compile(r"\b(?:DoD|Department of (?:Defense|War)|TS/SCI|Public Trust)\b|\bU\.?S\.?(?=\W)", re.I)
+CLEARANCE_REQUIRED = re.compile(r"\b(?:must|required?|requires|ability to|able to|eligible)\b", re.I)
+CLEARANCE_OPTIONAL = re.compile(r"\b(?:prefer\w*|desir\w+|plus|bonus|nice|may|if (?:required|needed)|not)\b", re.I)
+
+
+def clearance_facts(description: str) -> PostingFacts:
+    """A required US security clearance, as permission to work in the US. Like a visa question, it shows where a role
+    that states no hiring area hires."""
+    return PostingFacts(application_requirements=Fact(claims=[
+        Claim(value=ApplicationRequirement(kind="work_authorization", country="US"), source="description", ref="description",
+              quote=sentence)
+        for sentence in map(str.strip, re.split(r"\n|(?<=[.;])\s+(?=[A-Z])", description))
+        if re.search(r"(?<!customs )\bclearance\b", sentence, re.I) and US_CLEARANCE.search(sentence)
+        and CLEARANCE_REQUIRED.search(sentence) and not CLEARANCE_OPTIONAL.search(sentence)]))
+
+
 def readings(reading: LocationReading | DetailReading):
     """Each item the model returned, under the PostingFacts field it states."""
     for name in type(reading).model_fields:

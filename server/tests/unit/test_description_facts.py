@@ -490,6 +490,18 @@ def test_a_job_title_states_its_level(title, level):
     assert [(claim.value, claim.quote) for claim in facts.role_level.claims] == ([(level, title)] if level else [])
 
 
+@pytest.mark.parametrize("line, required", [
+    ("Must be able to obtain and maintain a DoD security clearance.", True),
+    ("Must be eligible to obtain a clearance with the U.S. government.", True),
+    ("Active DoD clearance preferred, not required.", False), ("A DoD clearance may be required on some projects.", False),
+    ("Must hold a UK security clearance.", False), ("You must own customs clearance for U.S. shipments.", False),
+])
+def test_a_required_us_clearance_shows_the_role_hires_in_the_us(line, required):
+    facts = description_facts.clearance_facts(f"Build data pipelines.\n{line}\nWe pay well.")
+    assert [(claim.value.kind, claim.value.country, claim.quote) for claim in facts.application_requirements.claims] == (
+        [("work_authorization", "US", line)] if required else [])
+
+
 def test_the_private_sample_scores_confirmed_rows_with_regions_read_like_the_step(monkeypatch, tmp_path):
     monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     case = {"id": "a1", "employer": "Acme", "workspace": "w", "title": "Data Engineer",
