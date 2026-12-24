@@ -75,6 +75,8 @@ def reads(monkeypatch):
     monkeypatch.setattr(description_facts, "extract", extract)
     # The fake reads stand in for the model on any text, so no description is silent here.
     monkeypatch.setattr(description_facts, "location_silent", lambda _posting: False)
+    # A test's areas are invitations to apply unless it says otherwise.
+    monkeypatch.setattr(description_facts, "invitations", lambda _posting, facts: facts)
     return seen
 
 
@@ -211,22 +213,21 @@ PERK = "Work from anywhere in the world."
 
 @pytest.mark.parametrize(("place", "form", "invited", "asked", "outcome"), [
     # The board hires in Germany alone, so whether the passage invites applicants decides the job.
-    ("Germany", None, [], 1, "excluded"), ("Germany", None, [1], 1, "strong"),
+    ("Germany", None, False, 1, "excluded"), ("Germany", None, True, 1, "strong"),
     # The same when only the form names a country.
-    (None, "US", [], 1, "excluded"),
+    (None, "US", False, 1, "excluded"),
     # The board already admits the candidate, so nothing is asked.
-    ("Brazil", None, [], 0, "strong"),
+    ("Brazil", None, False, 0, "strong"),
 ])
 def test_a_passage_that_alone_keeps_a_job_must_invite_applicants(monkeypatch, model, reads, place, form,
                                                                  invited, asked, outcome):
     questions = []
 
-    def invoke(_model, _prompt, payload, *, step):
-        questions.append((step, [passage["text"] for passage in payload["passages"]]))
-        return description_facts.Invitations(passages=invited)
+    def invitations(_posting, facts):
+        questions.append([option.quote for option in facts.work_options.claims])
+        return facts if invited else PostingFacts()
 
-    monkeypatch.setattr(description_facts, "structured_model", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(description_facts, "invoke_openai", invoke)
+    monkeypatch.setattr(description_facts, "invitations", invitations)
     reads["facts"] = PostingFacts.model_validate({"work_options": claim({"mode": "remote", "hiring_area": "anywhere"}, PERK)})
     monkeypatch.setattr(application_facts, "application_facts", lambda _form: PostingFacts.model_validate(
         {"application_requirements": claim({"kind": "work_authorization", "country": form}, "Can you work in the US?",
@@ -234,7 +235,7 @@ def test_a_passage_that_alone_keeps_a_job_must_invite_applicants(monkeypatch, mo
     board = {"workplaceType": "remote"} | ({"categories": {"location": place}} if place else {})
     result = screen(opening(board, description=f"{PERK} {DUTY}"))["result"]
     assert result["outcome"] == outcome
-    assert questions == [(description_facts.INVITATION_STEP, [PERK])] * asked
+    assert questions == [[PERK]] * asked
 
 
 def test_saved_facts_only_reuses_location_and_skips_a_missing_detail_read(model, reads):
