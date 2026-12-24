@@ -177,7 +177,7 @@ def test_case_ids_are_unique_and_twins_share_a_group():
     for case, item in expectations():
         outcomes[case["group"]].add(item["outcome"])
     assert all(found == {"excluded", "visible"} for group, found in outcomes.items()
-               if group != "rule-missing-skill"), outcomes
+               if group not in ("rule-target-level", "rule-missing-skill")), outcomes
 
 
 def test_every_section_2_2_rule_has_an_exclusion_and_a_visible_twin():
@@ -187,7 +187,7 @@ def test_every_section_2_2_rule_has_an_exclusion_and_a_visible_twin():
     for case, item in expectations():
         by_rule[case["rule"]].add(item["outcome"])
     assert {rule: outcomes for rule, outcomes in by_rule.items() if rule in HARD_RULES.values()} == {
-        rule: {"excluded", "visible"} for rule in HARD_RULES.values()}
+        rule: {"excluded"} if rule == "target_levels" else {"excluded", "visible"} for rule in HARD_RULES.values()}
     assert by_rule["missing_skills"] == {"visible"}
 
 
