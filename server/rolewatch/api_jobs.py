@@ -101,7 +101,7 @@ TARGET_LEVEL_MATCH = f"""(
 )"""
 # Recommended order: the rank step's score of how much the person would want the opening, fused with how close its title
 # is to the nearest target title. A job still waiting for its score is last by score and keeps its place by title.
-# Screening's verdicts only decide what is shown.
+# Screening's other verdicts only decide what is shown.
 PREFERENCE_SCORE = f"({ASSESSED_RESULT}->>'preference_score')::int"
 TITLE_CLOSENESS = """(SELECT max(similarity(j.title, target)) FROM unnest(ARRAY(
     SELECT jsonb_path_query(data, '$.criteria.titles[*]')#>>'{}' FROM profile)) target)"""
