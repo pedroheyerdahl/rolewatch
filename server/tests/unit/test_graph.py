@@ -183,6 +183,21 @@ def test_the_form_decides_residence_without_the_fit_step(monkeypatch, model, rea
     assert (result["model_calls"], reads["description"], model.calls) == (3, 2, [])
 
 
+@pytest.mark.parametrize(("title", "description_level", "outcome"), [
+    ("Junior Data Engineer", None, "excluded"), ("Data Engineer", "entry", "excluded"),
+    # The sources disagree, so the opening may be at a wanted level.
+    ("Senior Data Engineer", "entry", "strong"), ("Data Engineer", None, "strong"),
+])
+def test_an_opening_below_the_target_levels_is_hidden_before_the_fit_step(model, reads, title, description_level, outcome):
+    if description_level:
+        reads["facts"] = PostingFacts.model_validate({"role_level": claim(description_level, DUTY)})
+    profile = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["senior"]}}
+    result = screen(opening({"workplaceType": "remote", "categories": {"location": "Brazil"}}, title=title), profile)["result"]
+    assert (result["outcome"], result.get("screening_criterion")) == (
+        outcome, "target_levels" if outcome == "excluded" else None)
+    assert bool(model.calls) is (outcome != "excluded")
+
+
 @pytest.mark.parametrize(("board", "criteria", "criterion"), [
     ({"workplaceType": "remote",
       "salaryRange": {"min": 85000, "max": 85000, "currency": "USD", "interval": "per-year-salary"}},
@@ -458,7 +473,7 @@ def test_saved_facts_let_a_settings_change_skip_every_fact_step(model, reads):
     reads["facts"] = PostingFacts.model_validate({"role_level": claim("senior", DUTY)})
     posting = opening({"workplaceType": "remote", "categories": {"location": "Brazil"}})
     first = screen(posting, saved_facts=store)
-    changed = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["staff_principal"]}}
+    changed = {**REMOTE, "criteria": {**REMOTE["criteria"], "target_levels": ["senior"]}}
     second = screen(posting, changed, saved_facts=store)
     assert reads["description"] == 2
     assert (first["result"]["model_calls"], second["result"]["model_calls"]) == (4, 2)

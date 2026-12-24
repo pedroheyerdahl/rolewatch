@@ -49,6 +49,11 @@ RULE_CASES = {
         {"employment_types": fact(claim("contract"), claim("temporary", "description"))},
         {"employment_types": fact(claim("contract"), claim("full-time", "description"))},
     ),
+    "target_levels": (
+        {"target_levels": ["staff_principal", "senior"]},
+        {"role_level": fact(claim("entry"), claim("mid", "description"))},
+        {"role_level": fact(claim("mid"), claim("senior", "description"))},
+    ),
     "salary_minimum": (
         # The minimum is saved yearly whatever unit the app shows it in.
         {"salary_minimum": 120000, "pay_currency": "USD", "pay_period": "monthly", "residence": "BR"},
@@ -92,6 +97,12 @@ def test_each_rule_excludes_its_conflict_and_keeps_its_twin(criterion):
     assert (excluded.outcome, excluded.criterion) == ("excluded", criterion)
     assert excluded.evidence
     assert decide(settings, **twin).outcome == "continue"
+
+
+@pytest.mark.parametrize("levels", [[], ["staff_principal"]])
+def test_a_level_above_the_targets_or_not_stated_raises_no_question(levels):
+    result = decide({"target_levels": ["mid"]}, role_level=fact(*map(claim, levels)))
+    assert (result.outcome, result.unknowns) == ("continue", [])
 
 
 def test_the_first_rule_in_table_order_decides():

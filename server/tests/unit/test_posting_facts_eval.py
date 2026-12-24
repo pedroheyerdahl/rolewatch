@@ -26,6 +26,7 @@ HARD_RULES = {
     "Blocked employers": "blocked_employers",
     "Posting languages to exclude": "excluded_posting_languages",
     "Employment type": "employment_types",
+    "Target seniority": "target_levels",
     "Salary minimum, currency, and period": "salary_minimum",
     "Work arrangements": "work_arrangements",
     "Residence country": "residence",
@@ -36,12 +37,11 @@ HARD_RULES = {
     "Target responsibilities, skills, and work to avoid": "skills",
     "Languages the user speaks, from the profile": "languages",
 }
-RANKING_RULES = {"Target seniority": "target_levels"}
 # Settings that flag a conflict on the card and never hide the opening.
 FLAG_RULES = {"Skills the user marked as missing": "missing_skills"}
 # Rows that guide search or ground claims and never decide visibility.
 OTHER_ROWS = {"Target titles", "Companies to cover", "Profile facts", "Decisions and skip reasons"}
-SETTINGS = {*HARD_RULES.values(), *RANKING_RULES.values(), *FLAG_RULES.values()}
+SETTINGS = {*HARD_RULES.values(), *FLAG_RULES.values()}
 # An unknown names the code-checked setting it leaves open and why: the fact is stated without settling it, unstated,
 # disputed between sources, or unread for a cause. A fixture runs every stage with its reader, so no fact
 # stays unread as not_run or no_reader, and an unplaced worksite holds the job out of the inbox, so no visible decision
@@ -177,18 +177,18 @@ def test_case_ids_are_unique_and_twins_share_a_group():
     for case, item in expectations():
         outcomes[case["group"]].add(item["outcome"])
     assert all(found == {"excluded", "visible"} for group, found in outcomes.items()
-               if group not in ("rule-ranking-only", "rule-missing-skill")), outcomes
+               if group != "rule-missing-skill"), outcomes
 
 
 def test_every_section_2_2_rule_has_an_exclusion_and_a_visible_twin():
     rows = first_column(section("### 2.2 Every saved setting is checked against a posting fact"))
-    assert set(rows) == HARD_RULES.keys() | RANKING_RULES.keys() | FLAG_RULES.keys() | OTHER_ROWS
+    assert set(rows) == HARD_RULES.keys() | FLAG_RULES.keys() | OTHER_ROWS
     by_rule = defaultdict(set)
     for case, item in expectations():
         by_rule[case["rule"]].add(item["outcome"])
     assert {rule: outcomes for rule, outcomes in by_rule.items() if rule in HARD_RULES.values()} == {
         rule: {"excluded", "visible"} for rule in HARD_RULES.values()}
-    assert by_rule["target_levels"] == by_rule["missing_skills"] == {"visible"}
+    assert by_rule["missing_skills"] == {"visible"}
 
 
 def test_every_unknown_reason_has_a_case():

@@ -53,7 +53,7 @@ SETTING_FACTS = {
     "missing_skills": ("fit", ()),
     "skills": ("fit", ()),
     "avoid": ("fit", ()),
-    "target_levels": ("ranking", ("role_level",)),
+    "target_levels": ("target_levels", ("role_level",)),
     "titles": ("title_triage", ()),
 }
 TITLE_REVIEW_RULES = (

@@ -439,7 +439,7 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
             if case["id"] == "rule-declined-duty-optional":
                 # A made-up quote fails grounding.
                 reading["role_level"] = {"quote": "We are hiring a Junior Engineer."}
-            if case["id"] == "rule-ranking-only-settings" and calls.case_id.endswith("#2"):
+            if case["id"] == "rule-target-levels" and calls.case_id.endswith("#2"):
                 reading["role_level"] = None
             return {"parsed": reading, "raw": None, "raw_parsed_model": False, "parsing_error": None,
                     "raised": False, "dollars": 0.0004, "latency_ms": 900, "input_tokens": 1000,
@@ -461,7 +461,7 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
     assert {name for name, field in quality["by_field"].items() if field["wrong"]} == {
         "application_requirements"}
     assert quality["by_field"]["role_level"]["dropped_quotes"] == 3
-    assert quality["agreement"]["role_level"]["differing"] == ["rule-ranking-only-settings"]
+    assert quality["agreement"]["role_level"]["differing"] == ["rule-target-levels"]
     assert quality["agreement"]["work_options"]["share"] == 1
     # Only the postings with location evidence need both steps.
     calls = sum(len(row["calls"]) for row in result["items"])
@@ -478,6 +478,17 @@ def test_target_scores_the_incident_set_and_run_agreement(tmp_path, monkeypatch)
 ])
 def test_the_role_level_is_the_level_word_in_the_quote(quote, level):
     assert description_facts.level_in(quote) == level
+
+
+@pytest.mark.parametrize("title, level", [
+    ("Middle Data Engineer", "mid"), ("AI Systems Engineer (Mid-Level)", "mid"), ("Jr. DevOps Engineer", "entry"),
+    # Places, markets and ranges name no level.
+    ("Middle East Data Engineer", None), ("Data Engineer, Middle Office", None), ("Junior/Mid Data Engineer", None),
+    ("Data Engineer", None),
+])
+def test_a_job_title_states_its_level(title, level):
+    facts = description_facts.with_title_level(description_facts.PostingFacts(), title)
+    assert [(claim.value, claim.quote) for claim in facts.role_level.claims] == ([(level, title)] if level else [])
 
 
 def test_the_private_sample_scores_confirmed_rows_with_regions_read_like_the_step(monkeypatch, tmp_path):

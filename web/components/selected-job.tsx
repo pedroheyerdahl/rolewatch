@@ -85,6 +85,7 @@ const unknownSettings: Record<string, keyof typeof jobMessages> = {
   blocked_employers: 'the employer',
   excluded_posting_languages: 'the posting language',
   employment_types: 'the employment type',
+  target_levels: 'the seniority level',
   salary_minimum: 'the pay',
   work_arrangements: 'the work arrangement',
   residence: 'where the role hires',

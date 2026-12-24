@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import cache
 from itertools import combinations
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -17,11 +17,13 @@ from .boards.facts import PLACE_PIECE, located, names_mode
 from .countries import COUNTRIES, country_code, folded, subdivision_country
 from .criteria import NON_FUNNEL_OWNERS, SETTING_FACTS, SearchCriteria, employer_countries
 from .description_facts import PERIOD_WORDS, names_currency
-from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, UnreadCause, own_quote
+from .posting_facts import AUTHORIZATION_KINDS, WORK_ARRANGEMENTS, Claim, Fact, FactState, PostingFacts, RoleLevel, UnreadCause, own_quote
 from .employer_names import employer_key
 
 # Standard and daylight-saving offsets of every zone in each country, from the IANA zone table.
 UTC_OFFSETS = json.loads(Path(__file__).with_name("utc_offsets.json").read_text())
+# From the lowest to the highest.
+ROLE_LEVELS = get_args(RoleLevel)
 PERIODS_PER_YEAR = {"annual": 1, "monthly": 12}
 # Causes after which a later stage can still read the fact.
 PENDING_CAUSES = ("deferred", "not_run")
@@ -604,7 +606,16 @@ def employer_locations(facts, settings):
                        lambda country: country not in countries)
 
 
-RULES = (blocked_employers, excluded_posting_languages, employment_types, salary_minimum, work_arrangements,
+def target_levels(facts, settings):
+    """Exclude a stated level below the lowest wanted one. A posting that states no level is normal, not an open question."""
+    if not settings.target_levels or not facts.role_level.claims:
+        return CLEAR
+    lowest = min(map(ROLE_LEVELS.index, settings.target_levels))
+    return every_claim("target_levels", "role_level", facts.role_level,
+                       lambda level: ROLE_LEVELS.index(level) < lowest, alternatives=True)
+
+
+RULES = (blocked_employers, excluded_posting_languages, employment_types, target_levels, salary_minimum, work_arrangements,
          residence, authorized, exclude_local_payroll, employer_locations)
 
 
