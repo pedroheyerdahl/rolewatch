@@ -140,14 +140,16 @@ def finish_opening_work(conn, job, work):
 
 
 QUEUE_INDEX_SLACK = 32 * 1024 * 1024
+QUEUE_ENTRY_BYTES = 100  # About twice what an entry takes in a packed index.
 
 
 def shrink_queue_index(conn):
     """Rebuild the queue's index once the queue drained. Queueing every open posting grows it to hundreds of MB, and
     vacuum empties its pages without returning them, then reads them all on every pass."""
-    size = conn.execute("""SELECT pg_relation_size('rolewatch_index.opening_work_pkey') AS index_bytes,
-                                  pg_relation_size('rolewatch_index.opening_work') AS table_bytes""").fetchone()
-    if size["index_bytes"] <= size["table_bytes"] + QUEUE_INDEX_SLACK:
+    # The rows the last vacuum counted, not the table's size: a drained table can keep its empty pages for a while.
+    size = conn.execute("""SELECT pg_relation_size('rolewatch_index.opening_work_pkey') AS index_bytes,reltuples AS entries
+                           FROM pg_class WHERE oid='rolewatch_index.opening_work'::regclass""").fetchone()
+    if size["index_bytes"] <= size["entries"] * QUEUE_ENTRY_BYTES + QUEUE_INDEX_SLACK:
         return
     # Crawl saves wait behind this lock, so give up soon and try again the next day. A drained queue rebuilds at once.
     conn.execute("SET LOCAL lock_timeout = '5s'")
