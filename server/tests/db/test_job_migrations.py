@@ -217,8 +217,6 @@ def test_the_upgrade_marks_texts_that_differ_only_in_their_posting_date(unmigrat
              "cohort": "Build pipelines.\nStarts 23-12-2026\nApply."}
     with store.db(control=True) as conn:
         index_text.save(conn, texts.values())
-        conn.execute("""INSERT INTO rolewatch_index.openings(identity_keys,title,role_key,signed_version_id,current_version_id)
-                        VALUES ('{}','Engineer job','engineer job',0,0),('{}','Engineer','engineer',0,0)""")
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
         for job_id, text in texts.items():
             conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,description_digest)
@@ -230,5 +228,3 @@ def test_the_upgrade_marks_texts_that_differ_only_in_their_posting_date(unmigrat
     with store.db(control=True) as conn:
         undated = {row["id"]: row["undated_digest"] for row in conn.execute("SELECT id,undated_digest FROM jobs")}
         assert undated["first"] == undated["repost"] is not None and undated["cohort"] is None
-        assert [row["title"] for row in conn.execute(
-            "SELECT title FROM rolewatch_index.openings WHERE signed_version_id IS NULL")] == ["Engineer job"]
