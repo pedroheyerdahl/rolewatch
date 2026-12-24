@@ -95,8 +95,9 @@ ASSESSED_LOCATION_JOIN = """
 """
 
 
-# A repost that only changes the posting date its text states is the same ad.
-AD_TEXT = "COALESCE(j.undated_digest,j.description_digest)"
+# A repost that only changes the posting date its text states is the same ad. Row-level security keeps a
+# COALESCE from using the index (jobs_ad_text).
+AD_TEXT = "CASE WHEN j.undated_digest IS NULL THEN j.description_digest ELSE j.undated_digest END"
 
 
 # One job an employer lists several times, once per country say, is one card in review: the same employer, role and text.
