@@ -1210,7 +1210,9 @@ def with_title_level(board: PostingFacts, title: str) -> PostingFacts:
 # A clearance the US government grants. "Secret" alone can be another country's level.
 US_CLEARANCE = re.compile(r"\b(?:DoD|Department of (?:Defense|War)|TS/SCI|Public Trust)\b|\b(?-i:U\.?S\b)", re.I)
 CLEARANCE_REQUIRED = re.compile(r"\b(?:must|required?|requires|ability to|able to|eligible)\b", re.I)
-CLEARANCE_OPTIONAL = re.compile(r"\b(?:prefer\w*|desir\w+|plus|bonus|nice|may|if (?:required|needed)|not)\b", re.I)
+# The clearance is optional, not needed, or an approval of goods rather than of a person.
+NOT_A_CLEARANCE_REQUIREMENT = re.compile(
+    r"\b(?:prefer\w*|desir\w+|plus|bonus|nice|may|if (?:required|needed)|not?|without|customs|FDA|regulatory)\b", re.I)
 
 
 def clearance_facts(description: str) -> PostingFacts:
@@ -1220,8 +1222,8 @@ def clearance_facts(description: str) -> PostingFacts:
         Claim(value=ApplicationRequirement(kind="work_authorization", country="US"), source="description", ref="description",
               quote=sentence)
         for sentence in map(str.strip, re.split(r"\n|(?<=[.;])\s+(?=[A-Z])", description))
-        if re.search(r"(?<!customs )\bclearance\b", sentence, re.I) and US_CLEARANCE.search(sentence)
-        and CLEARANCE_REQUIRED.search(sentence) and not CLEARANCE_OPTIONAL.search(sentence)]))
+        if re.search(r"\bclearance\b", sentence, re.I) and US_CLEARANCE.search(sentence)
+        and CLEARANCE_REQUIRED.search(sentence) and not NOT_A_CLEARANCE_REQUIREMENT.search(sentence)]))
 
 
 def readings(reading: LocationReading | DetailReading):

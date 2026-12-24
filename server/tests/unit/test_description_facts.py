@@ -493,7 +493,8 @@ def test_a_job_title_states_its_level(title, level):
 @pytest.mark.parametrize("line, required", [
     ("Must be able to obtain and maintain a DoD security clearance.", True),
     ("Must be eligible to obtain a clearance with the U.S. government.", True),
-    ("Active DoD clearance preferred, not required.", False), ("A DoD clearance may be required on some projects.", False),
+    ("Active DoD clearance preferred.", False), ("No DoD clearance required.", False),
+    ("Must have led a U.S. FDA clearance.", False), ("A DoD clearance may be required on some projects.", False),
     ("Must hold a UK security clearance.", False), ("Tell us which clearance you hold, it is required.", False), ("You must own customs clearance for U.S. shipments.", False),
 ])
 def test_a_required_us_clearance_shows_the_role_hires_in_the_us(line, required):
