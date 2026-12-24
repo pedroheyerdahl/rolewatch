@@ -484,8 +484,9 @@ def test_the_role_level_is_the_level_word_in_the_quote(quote, level):
     ("Middle Data Engineer", "mid"), ("AI Systems Engineer (Mid-Level)", "mid"),
     ("FBS Associate Data Engineer", "entry"), ("Software Engineer II – AI Infrastructure", "mid"),
     ("Analista de Desenvolvimento de Software II", "mid"), ("Senior Software Engineer II", "senior"),
-    ("Associate Director, Data Engineer", None), ("Generative AI Associate", None), ("Tech Lead II", None),
-    ("Data Analyst I, II, III", None), ("Mid-Atlantic Data Engineer", None), ("Engineer - 1 Year Contract", None),
+    ("Associate Director, Data Engineer", None), ("Generative AI Associate", None), ("Lead Engineer 2", None),
+    ("Data Analyst I, II, III", None), ("Mid-Atlantic Data Engineer", None), ("Engineer - 1 Year Contract", None), ("Data Engineer 2 - 4 years", None),
+    ("Associate Manager- Shift Engineer", None),
     # Places, markets and ranges name no level.
     ("Middle East Data Engineer", None), ("Data Engineer, Middle Office", None), ("Junior/Mid Data Engineer", None),
 ])

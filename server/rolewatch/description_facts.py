@@ -1197,12 +1197,13 @@ def level_in(quote):
 
 
 TITLE_ROLE = r"(?:engineer|developer|scientist|analyst|designer|programmer)"
-# The grade is the number right after the role: "Tech Lead II" and "Especialista I" name senior jobs, and "I, II" a range.
-TITLE_GRADE = (rf"\b(?:{TITLE_ROLE}[\s,-]{{1,3}}|analista\b[^,|(]*?\s)%s"
-               r"(?=\s*(?:$|[,(|:–—]|-\s|\s-))(?!\s*[,–—-]\s*I{1,3}\b)")
+# The grade is the number right after the role. A lead's or specialist's number grades a senior job, and "I, II" or
+# "2 - 4 years" is a range.
+TITLE_GRADE = (rf"^(?!.*\b(?:lead|chief|head|expert|especialista)\b).*\b(?:{TITLE_ROLE}[\s,-]{{1,3}}|analista\b[^,|(]*?\s)%s"
+               r"(?=\s*(?:$|[,(|:–—]|-\s|\s-))(?!\s*[,–—-]\s*(?:I{1,3}|\d{1,2})\b)")
 TITLE_LEVELS = {
     # "Associate" grades the role it precedes. "Associate Director" is no junior job, and "Sales Associate" names no grade.
-    "entry": (r"\bassociate\s+(?:(?!director|vice|partner|lead|head)[\w/&+.-]+\s+){0,4}?"
+    "entry": (r"\bassociate\s+(?:(?!director|vice|partner|lead|head|manager)[\w/&+.-]+\s+){0,4}?"
               rf"(?:{TITLE_ROLE}|(?:product|project|program)\s+manager)\b|{TITLE_GRADE % '(?:I|1)'}"),
     # A title that opens with "Middle", except in a compound such as "Middle East" or "Middle Market".
     "mid": rf"^\s*middle\b(?!\s+(?:east|market|office|back|mile|school))|{TITLE_GRADE % '(?:II|2)'}",
