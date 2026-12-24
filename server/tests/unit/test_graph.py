@@ -197,6 +197,11 @@ def test_an_opening_below_the_target_levels_is_hidden_before_the_fit_step(model,
         outcome, "target_levels" if outcome == "excluded" else None)
     assert bool(model.calls) is (outcome != "excluded")
 
+    # A location the job also fails decides first, which skips the paid detail read.
+    reads["description"] = 0
+    elsewhere = screen(opening({"workplaceType": "onsite", "categories": {"location": "Austin, TX"}}, title=title), profile)
+    assert (elsewhere["result"]["screening_criterion"], reads["description"]) == ("work_arrangements", 1)
+
 
 @pytest.mark.parametrize(("board", "criteria", "criterion"), [
     ({"workplaceType": "remote",

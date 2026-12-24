@@ -615,8 +615,8 @@ def target_levels(facts, settings):
                        lambda level: ROLE_LEVELS.index(level) < lowest, alternatives=True)
 
 
-RULES = (blocked_employers, excluded_posting_languages, employment_types, target_levels, salary_minimum, work_arrangements,
-         residence, authorized, exclude_local_payroll, employer_locations)
+RULES = (blocked_employers, excluded_posting_languages, employment_types, salary_minimum, work_arrangements,
+         residence, authorized, exclude_local_payroll, employer_locations, target_levels)
 
 
 # Settings the location keys are computed against: every set of allowed work modes. A residence names a country.
