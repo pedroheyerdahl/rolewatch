@@ -95,15 +95,15 @@ ASSESSED_LOCATION_JOIN = """
 """
 
 
+# A repost that only changes the posting date its text states is the same ad.
+AD_TEXT = "COALESCE(j.undated_digest,j.description_digest)"
+
+
 # One job an employer lists several times, once per country say, is one card in review: the same employer, role and text.
 # The role stays part of it, since one text can stand under a Senior and a Staff title. A remote job's copies differ only
 # in the place they are listed under. Any other job is a separate one in each place. The card shows a copy that hires
 # where the person lives, if one does. A decision keeps its own job, and takes the other copies out of review,
 # except that skipping a copy that does not hire there leaves one that does.
-# A repost that only changes the posting date its text states is the same ad.
-AD_TEXT = "COALESCE(j.undated_digest,j.description_digest)"
-
-
 def review_ads(*, same_text=False):
     candidates = f"AND {AD_TEXT}=%(text)s" if same_text else ""
     return f"""

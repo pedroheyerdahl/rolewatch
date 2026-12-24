@@ -584,6 +584,8 @@ def _undated_texts(conn, _version):
     conn.execute("""UPDATE jobs j SET undated_digest=u.undated
                     FROM unnest(%s::bytea[],%s::bytea[]) AS u(digest,undated) WHERE j.description_digest=u.digest""",
                  ([digest for digest, _ in undated], [digest for _, digest in undated]))
+    # The job page finds an ad's other copies by this value (queues.AD_TEXT).
+    conn.execute("CREATE INDEX jobs_ad_text ON jobs (COALESCE(undated_digest,description_digest))")
     # Titles that end in a word for a job ad are signed again without it.
     conn.execute("""UPDATE rolewatch_index.openings SET signed_version_id=NULL
                     WHERE state<>'merged' AND role_key ~ ' (job|allas)$'""")
