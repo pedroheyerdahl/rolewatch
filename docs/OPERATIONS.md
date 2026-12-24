@@ -417,6 +417,8 @@ the work is saved, so a pass that is cut short resumes. When a job's rules, read
 keeps in `opening_work_revisions` no longer matches and it queues every open posting once. Entries that stay for many
 hours warrant checking job progress and failures. Check the budget for paid work only:
 `SELECT job, count(*) FROM rolewatch_index.opening_work GROUP BY job`.
+Queueing every posting grows the queue's index to hundreds of MB, which vacuum never returns, so the daily retention
+check rebuilds it once the queue has drained.
 
 The worker saves embeddings as `halfvec` for open postings still missing an
 embedding for their current version. It checks every hour, independent of
@@ -576,6 +578,8 @@ decisions. Run the `posting_facts_board` and `eligibility_check` benchmarks.
 Create a separate Railway service with root directory `/ops/backup` so it builds
 the [backup Dockerfile](../ops/backup/Dockerfile). Leave the start command at its
 image default and configure the backup settings listed under [Hosted setup](#hosted-setup).
+Production's service has no repository trigger, so deploy a change to `ops/backup` by hand with `railway up`.
+A deploy can run a backup at once, which replaces that day's archive.
 The backup script uses virtual-hosted bucket URLs and the `auto` region. Set a daily
 [Railway cron schedule](https://docs.railway.com/cron-jobs) in UTC, such as
 `0 3 * * *` for 03:00 UTC.
@@ -985,7 +989,11 @@ psql -X -qAt -d "$DATABASE_URL" -f ops/database-health.sql
 ```
 
 Schedule production volume resizes outside crawl windows. Railway restarted PostgreSQL
-when the Workday import prompted the increase from 20 to 40 GB on December 9, 2026.
+when the Workday import prompted the increase from 20 to 40 GB on December 9, 2026. The volume is now 50 GB.
+
+The `db` service's start command sets PostgreSQL's cache: `docker-entrypoint.sh postgres -c shared_buffers=3GB`. It
+overrides the 6 GB saved with `ALTER SYSTEM`, and clearing it brings those back. A database restart also ends the worker
+process, so check that Railway started it again.
 
 Compare the Railway volume chart, PostgreSQL database bytes, WAL bytes, and
 largest table sizes with last week. Use the volume chart to check remaining
