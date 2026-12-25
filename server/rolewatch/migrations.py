@@ -589,12 +589,18 @@ def _undated_texts(conn, _version):
                     ((CASE WHEN undated_digest IS NULL THEN description_digest ELSE undated_digest END))""")
 
 
+def _awaiting_model(conn, _version):
+    conn.execute("""CREATE INDEX dedup_decisions_awaiting_model ON rolewatch_index.dedup_decisions (opening_id)
+                    WHERE method='awaiting_model'""")
+
+
 MIGRATIONS = ((BASELINE, _install_baseline), (79, _discovery_cycles), (80, _indexed_queue), (81, _drop_unused),
               (82, _title_similarity), (83, _drop_review_state), (84, _retire_old_jobs), (85, _opening_work),
               (86, _drop_invitations), (87, _location_key_lists), (88, _open_postings), (89, _one_job_per_opening),
               (90, _output_versioned_facts), (91, _drop_revisions), (92, _seen_jobs), (93, _posting_codes),
               (94, _packed_versions), (95, _numbered_versions), (96, _digest_bytes),
-              (97, _seen_through), (98, _drop_retired_search_indexes), (99, _undated_texts))
+              (97, _seen_through), (98, _drop_retired_search_indexes), (99, _undated_texts),
+              (100, _awaiting_model))
 SCHEMA_POLL_SECONDS = 2
 # Railway gives the API's pre-deploy migration 1,200 seconds (preDeployTimeoutSeconds). It waits this long for the old
 # worker to drain (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, 120) and for the worker's build if it lags the API's.

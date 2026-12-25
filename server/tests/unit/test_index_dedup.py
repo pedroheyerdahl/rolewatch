@@ -203,17 +203,6 @@ def test_a_posting_claims_the_best_name_it_gives_its_employer(fields, board, cla
     assert employer_names.name_claim(fields, board) == claim
 
 
-def test_a_pass_stops_asking_the_model_once_its_calls_are_spent(model, monkeypatch):
-    calls = model("different")
-    monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_PASS", 1)
-    totals = {"dedup_model_calls": 0}
-    pair = posting(description=TEXT[:90]), posting(sources=(2,))
-    assert index_dedup.decide(*pair, totals=totals)[1]["method"] == "model"
-    with pytest.raises(index_dedup.ModelWaits):
-        index_dedup.decide(*pair, totals=totals)
-    assert (len(calls), totals["dedup_model_calls"]) == (1, 1)
-
-
 def test_an_opening_found_to_repeat_one_that_merged_meanwhile_waits_for_a_later_pass(monkeypatch):
     # Saving it would mark it checked although the merge into a merged opening does nothing.
     monkeypatch.setattr(index_dedup, "db", lambda **_: pytest.fail("saved a comparison with a changed opening"))

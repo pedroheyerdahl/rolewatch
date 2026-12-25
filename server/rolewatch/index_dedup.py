@@ -28,10 +28,9 @@ from .telemetry import event, failure_reason
 from .text import text_key
 
 DEDUP_MODEL = OPENAI_MODEL
-# Dedup runs in passes on the worker's own schedule, apart from the crawls. A pass makes at most these model calls (an
-# opening whose pair needs one after that waits for the next pass, while code still decides the others) and stops
-# after these seconds. Its model calls count under the daily_budgets name DEDUP_BUDGET, within the
-# background share of the inference ceiling.
+# Dedup runs in passes on the worker's own schedule, apart from the crawls. A pass starts no more comparisons after
+# these model calls and stops after these seconds. Its model calls count under the daily_budgets name DEDUP_BUDGET,
+# within the background share of the inference ceiling.
 DEDUP_MODEL_CALLS_PER_PASS = 400
 DEDUP_PASS_SECONDS = 600
 # A pass that leaves a comparison failed counts, so one failed call, which the next pass retries, alerts nobody at once.
@@ -263,15 +262,6 @@ def model_verdict(first, second):
         return "unclear"
 
 
-class ModelWaits(Exception):
-    """A pair needs the model, which this part of the pass does not ask or no longer can."""
-
-
-# Openings code left for the model, so a pass does not compare them again before it asks. A restarted worker finds them
-# again.
-_needs_model = set()
-
-
 class PassSpent(Exception):
     """This pass reached DEDUP_PASS_SECONDS."""
 
@@ -279,8 +269,7 @@ class PassSpent(Exception):
 def decide(first, second, scores=None, totals=None, ask_model=True):
     """Return the verdict for a pair and the evidence it rests on. Only same merges.
 
-    With totals, a pair that needs the model counts its call, and raises ModelWaits before the call once the pass's
-    calls are spent or while ask_model is off."""
+    A pair that needs the model counts its call in totals. While ask_model is off it stays unclear and awaits it."""
     if not candidate(first, second):
         return "different", {"method": "candidate"}
     scores = scores or similarity(first, second)
@@ -288,9 +277,9 @@ def decide(first, second, scores=None, totals=None, ask_model=True):
         return verdict, {"method": "similarity", **scores}
     if not model_configured():
         return "unclear", {"method": "model_unavailable", **scores}
+    if not ask_model:
+        return "unclear", {"method": index_openings.AWAITING_MODEL, **scores}
     if totals is not None:
-        if not ask_model or totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_PASS:
-            raise ModelWaits
         totals["dedup_model_calls"] += 1
     return model_verdict(first, second), {"method": "model", **scores}
 
@@ -388,6 +377,8 @@ def _dedup_batch(pending, check_claim, totals, ask_model):
     with ThreadPoolExecutor(max_workers=DEDUP_CONCURRENCY) as pool:
         for start in range(0, len(waiting), DEDUP_CONCURRENCY):
             check_claim()
+            if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_PASS:
+                return
             # A candidate merged earlier in the batch is compared as its survivor, as the survivor now shows it, unless a
             # reversed merge keeps the pair apart.
             group = {new: list(dict.fromkeys(old for old in map(survivor, olders[new])
@@ -409,7 +400,7 @@ def _dedup_batch(pending, check_claim, totals, ask_model):
 
 def _settle(new, comparison, changed, totals):
     """Save what comparing an opening found, and return the opening it merged into, if any. One that is not settled
-    waits for a later pass: its comparison failed, needs the model, or used a candidate that changed meanwhile."""
+    waits for a later pass: its comparison failed or used a candidate that changed meanwhile."""
     try:
         into, decisions = comparison.result()
     except CancelledError:
@@ -419,9 +410,6 @@ def _settle(new, comparison, changed, totals):
         totals["dedup_model_calls"] = DEDUP_MODEL_CALLS_PER_PASS
         totals["dedup_limited"] += 1
         return None
-    except ModelWaits:
-        _needs_model.add(new)
-        return None
     except Exception as error:
         event("index_dedup_failed", level="warn", reason=failure_reason(error))
         totals["dedup_failed"] += 1
@@ -430,16 +418,15 @@ def _settle(new, comparison, changed, totals):
         return None
     try:
         with db(control=True) as conn:
+            index_openings.mark_dedup_checked(conn, [new])
             index_openings.record_dedup_decisions(conn, new, decisions)
             merges = bool(into) and index_openings.merge_repeat(conn, new, into, decisions[-1][2]["method"],
                                                                 decisions[-1][2])
-            index_openings.mark_dedup_checked(conn, [new])
     except Exception as error:
         # The write rolled back, and later openings are still compared.
         event("index_dedup_failed", level="warn", reason=failure_reason(error))
         totals["dedup_failed"] += 1
         return None
-    _needs_model.discard(new)
     totals["dedup_checked"] += 1
     totals["dedup_merged"] += merges
     return into if merges else None
@@ -453,19 +440,19 @@ def dedup_new_openings(check_claim):
     with bind_workspace(INDEX_WORKSPACE_ID):
         try:
             sign_openings(check_claim, totals)
-            # Code first decides every opening it can, so slow model calls hold up only the openings that need one.
-            for ask_model in (False, True):
+            # Code first decides every new opening it can. The model is asked only about openings a search has picked,
+            # since most of the index never reaches anyone.
+            for ask_model, waiting in ((False, index_openings.dedup_pending), (True, index_openings.dedup_awaiting_model)):
                 after = 0
                 while True:
                     with db(control=True) as conn:
-                        pending = index_openings.dedup_pending(conn, after, DEDUP_BATCH)
+                        pending = waiting(conn, after, DEDUP_BATCH)
                     if not pending:
                         break
                     after = pending[-1]
-                    if ask_model and totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_PASS:
+                    _dedup_batch(pending, check_claim, totals, ask_model)
+                    if totals["dedup_model_calls"] >= DEDUP_MODEL_CALLS_PER_PASS:
                         break
-                    _dedup_batch(pending if ask_model else [new for new in pending if new not in _needs_model],
-                                 check_claim, totals, ask_model)
                 totals["dedup_behind"] = 0
         # Openings not signed or compared yet wait for the next pass.
         except PassSpent:
