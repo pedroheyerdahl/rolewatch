@@ -1063,7 +1063,7 @@ def test_code_settles_what_it_can_and_the_model_is_asked_once_about_openings_a_s
         if refused and first["title"] == "Data Engineer":
             raise refused.pop()
         asked.append(first["title"])
-        return "different"
+        return "same" if first["title"] == "Analyst" else "different"
 
     monkeypatch.setattr(index_dedup, "model_verdict", verdict)
     monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_PASS", 1)
@@ -1072,16 +1072,21 @@ def test_code_settles_what_it_can_and_the_model_is_asked_once_about_openings_a_s
     assert index_rows("SELECT title FROM rolewatch_index.openings WHERE state='merged'") == [{"title": "Nurse"}]
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE dedup_checked_at IS NULL") == [{"n": 0}]
     assert not asked
-    # A search picks the older copy of each. A refused call is asked again by a later pass, a pass asks up to its limit,
+    # A search picks the older engineer and the newer analyst. A refused call is asked again by a later pass, a pass asks up to its limit,
     # and an answered pair is not asked again.
     with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject) VALUES (%s,'person')", (LOCAL_WORKSPACE_ID,))
         conn.execute("""INSERT INTO jobs(workspace_id,id,title,company,url,current_version,posting,opening_id)
-                        SELECT %s,title,title,'Acme','https://example.test','v1','{}',min(id)
+                        SELECT %s,title,title,'Acme','https://example.test','v1','{}',
+                               CASE title WHEN 'Analyst' THEN max(id) ELSE min(id) END
                         FROM rolewatch_index.openings WHERE title<>'Nurse' GROUP BY title""", (LOCAL_WORKSPACE_ID,))
     for titles in ([], ["Data Engineer"], ["Data Engineer", "Analyst"], ["Data Engineer", "Analyst"]):
         index_dedup.dedup_tick()
         assert asked == titles
+    # The analyst's job follows its merged opening to the one that stays.
+    assert index_rows("""SELECT o.title,o.state,o.id=(SELECT min(id) FROM rolewatch_index.openings WHERE title=o.title) AS older
+                         FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id ORDER BY 1""") == [
+        {"title": "Analyst", "state": "open", "older": True}, {"title": "Data Engineer", "state": "open", "older": True}]
 
 
 def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(boards):
