@@ -1190,21 +1190,41 @@ LEVEL_WORDS = {
 }
 
 
+def levels_in(text, patterns=LEVEL_WORDS):
+    return {level for level, pattern in patterns.items() if re.search(pattern, text, re.I)}
+
+
 def level_in(quote):
     """The one ladder level whose words the quote holds. Words of two levels, or none, state no level."""
-    found = [level for level, pattern in LEVEL_WORDS.items() if re.search(pattern, quote, re.I)]
-    return found[0] if len(found) == 1 else None
+    found = levels_in(quote)
+    return found.pop() if len(found) == 1 else None
+
+
+TITLE_ROLE = r"(?:engineer|developer|scientist|analyst|designer|programmer)"
+# The grade is the number right after the role. A lead's or specialist's number grades a senior job, and "I, II" or
+# "2 - 4 years" is a range.
+TITLE_GRADE = (rf"^(?!.*\b(?:lead|chief|head|expert|especialista)\b).*\b(?:{TITLE_ROLE}[\s,-]{{1,3}}|analista\b[^,|(]*?\s)%s"
+               r"(?=\s*(?:$|[,(|:–—]|-\s|\s-))(?!\s*[,–—-]\s*(?:I{1,3}|\d{1,2})\b)")
+TITLE_LEVELS = {
+    # "Associate" grades the role it precedes. "Associate Director" is no junior job, and "Sales Associate" names no grade.
+    "entry": (r"\bassociate\s+(?:(?!director|vice|partner|lead|head|manager)[\w/&+.-]+\s+){0,4}?"
+              rf"(?:{TITLE_ROLE}|(?:product|project|program)\s+manager)\b|{TITLE_GRADE % '(?:I|1)'}"),
+    # A title that opens with "Middle", except in a compound such as "Middle East" or "Middle Market".
+    "mid": rf"^\s*middle\b(?!\s+(?:east|market|office|back|mile|school))|{TITLE_GRADE % '(?:II|2)'}",
+}
 
 
 def with_title_level(board: PostingFacts, title: str) -> PostingFacts:
-    """The board's facts with the level its job title names. A title that opens with "Middle" names the mid level,
-    except in a compound such as "Middle East" or "Middle Market". One such as "Junior/Mid" names a range, so no level."""
-    named = re.sub(r"^\s*middle\b(?!\s+(?:east|market|office|back|mile|school))", "mid-level", title, flags=re.I)
-    level = level_in(named)
-    if level is None or level != "mid" and re.search(r"\bmid\b", title, re.I):
+    """The board's facts with the level its job title names. A level word such as "Senior" wins over a grade such as
+    "II", and a title with words of two levels, such as "Junior/Mid", names a range, so no level."""
+    named = levels_in(title)
+    if named and re.search(r"\bmid\b", title, re.I):
+        named.add("mid")
+    named = named or levels_in(title, TITLE_LEVELS)
+    if len(named) != 1:
         return board
     return board.model_copy(update={"role_level": Fact(claims=[
-        Claim(value=level, source="board_field", ref="title", quote=title)])})
+        Claim(value=named.pop(), source="board_field", ref="title", quote=title)])})
 
 
 def readings(reading: LocationReading | DetailReading):

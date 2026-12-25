@@ -70,9 +70,9 @@ def test_preview_reserves_screening_slots_for_focus_without_duplicate_openings(b
 
 
 def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(boards, monkeypatch):
-    boards.rows[BOARD] = [listing(1)]
-    vectors_by_text = {"Engineer 1\nBuild data pipelines.": [1, 0],
-                       "Engineer 1\nBuild streaming pipelines.": [0, 1],
+    boards.rows[BOARD] = [listing(11)]
+    vectors_by_text = {"Engineer 11\nBuild data pipelines.": [1, 0],
+                       "Engineer 11\nBuild streaming pipelines.": [0, 1],
                        "Data engineer": [1, 0], "Pipeline engineer": [-1, 0]}
     embedded = []
 
@@ -92,7 +92,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     with store.db(control=True) as conn:
         assert ranked_scores(conn, vectors, Settings()) == [(opening["id"], 1.0)]
 
-    boards.rows[BOARD] = [listing(1, metadata=[{"name": "Employment type", "value": "Part-time"}])]
+    boards.rows[BOARD] = [listing(11, metadata=[{"name": "Employment type", "value": "Part-time"}])]
     crawl(12)
     index_crawl.embed_tick()
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.posting_versions") == [{"n": 2}]
@@ -101,14 +101,14 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
                          JOIN rolewatch_index.posting_versions v ON v.id=o.current_version_id""")[0]["board_facts"][
         "employment_types"]["claims"][0]["value"] == "part-time"
 
-    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.")]
+    boards.rows[BOARD] = [listing(11, content="Build streaming pipelines.")]
     crawl(24)
     crawl(36)
     index_crawl.embed_tick()
     with store.db(control=True) as conn:
         assert ranked_scores(conn, vectors, Settings()) == [(opening["id"], 0.0)]
-    assert embedded.count("Engineer 1\nBuild data pipelines.") == 1
-    assert embedded.count("Engineer 1\nBuild streaming pipelines.") == 1
+    assert embedded.count("Engineer 11\nBuild data pipelines.") == 1
+    assert embedded.count("Engineer 11\nBuild streaming pipelines.") == 1
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.embeddings") == [{"n": 2}]
 
     opening_id = opening["id"]
@@ -158,7 +158,7 @@ def test_crawl_embeds_new_versions_once_and_ranks_only_the_current_version(board
     collect_posts = index_crawl.collect
     monkeypatch.setattr(index_crawl, "collect",
                         lambda source: [{**posting, "workplace": "onsite"} for posting in collect_posts(source)])
-    boards.rows[BOARD] = [listing(1, content="Build streaming pipelines.", updated_at="2026-12-04T00:00:00Z")]
+    boards.rows[BOARD] = [listing(11, content="Build streaming pipelines.", updated_at="2026-12-04T00:00:00Z")]
     crawl(48)
     crawl(60)
     assert reader.call_count == 3
