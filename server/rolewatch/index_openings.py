@@ -299,6 +299,22 @@ _PLACES_AGREE = """(cardinality(n.city_keys)+cardinality(n.country_keys)=0
             ELSE n.country_keys && o.country_keys END)"""
 
 
+# The method of a pair that code could not settle, until the model is asked about it.
+AWAITING_MODEL = "awaiting_model"
+
+
+def dedup_awaiting_model(conn, after, limit):
+    """Openings with a pair that waits for the model, after an ID, once someone's search has picked either side. A
+    decision names the opening it compared, which may have merged since."""
+    return [row["opening_id"] for row in conn.execute("""
+        SELECT DISTINCT d.opening_id FROM rolewatch_index.dedup_decisions d
+        JOIN rolewatch_index.openings n ON n.id=d.opening_id
+        JOIN rolewatch_index.openings o ON o.id=d.other_id
+        WHERE d.method='awaiting_model' AND d.opening_id>%s AND n.state<>'merged'
+          AND EXISTS (SELECT FROM jobs j WHERE j.opening_id IN (n.id,COALESCE(o.merged_into,o.id)))
+        ORDER BY 1 LIMIT %s""", (after, limit))]
+
+
 def dedup_pairs(conn, opening_ids, closed_within):
     """Each opening's older openings of the same employer and role whose places agree, that are open, recently
     closed or not compared yet, and that no board has listed beside it, at most DEDUP_PAIRS_PER_OPENING: same places
@@ -365,4 +381,7 @@ def record_dedup_decisions(conn, opening_id, decisions):
 
 
 def mark_dedup_checked(conn, opening_ids):
+    """Mark openings compared. What an earlier comparison left for the model goes, so save the new decisions after."""
+    conn.execute("DELETE FROM rolewatch_index.dedup_decisions WHERE opening_id=ANY(%s) AND method='awaiting_model'",
+                 (list(opening_ids),))
     conn.execute("UPDATE rolewatch_index.openings SET dedup_checked_at=now() WHERE id=ANY(%s)", (list(opening_ids),))

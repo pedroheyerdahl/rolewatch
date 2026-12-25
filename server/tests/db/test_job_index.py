@@ -1041,30 +1041,47 @@ def test_a_failed_comparison_leaves_its_opening_for_the_next_pass_and_compares_t
                     {"title": "Product Manager", "state": "merged", "checked": True}]
 
 
-def test_a_pass_settles_what_code_can_before_it_asks_the_model(boards, monkeypatch):
+def test_code_settles_what_it_can_and_the_model_is_asked_once_about_openings_a_search_picked(boards, monkeypatch):
     second_board = "https://boards-api.greenhouse.io/v1/boards/acmejobs/jobs"
     with store.db(control=True) as conn:
         index_sources.register_source(conn, "greenhouse", second_board, "Acme", "workspace")
     text = "Build streaming pipelines in Python for clinics and own their schedules."
-    boards.rows[BOARD] = [listing(1, title="Data Engineer", content=text), listing(2, title="Nurse", content=text)]
+    boards.rows[BOARD] = [listing(1, title="Data Engineer", content=text), listing(2, title="Nurse", content=text),
+                          listing(3, title="Analyst", content=text)]
     boards.rows[second_board] = []
     crawl()
     boards.rows[second_board] = [
         listing(number, title=title, content=content, absolute_url=f"https://job-boards.greenhouse.io/acmejobs/jobs/{number}")
-        for number, title, content in ((7, "Data Engineer", text + " Weekend shift."), (8, "Nurse", text))]
+        for number, title, content in ((7, "Data Engineer", text + " Weekend shift."), (8, "Nurse", text),
+                                       (9, "Analyst", text + " Weekend shift."))]
     crawl(12)
-    merged_when_asked = []
+    asked = []
+    monkeypatch.setattr(index_dedup, "model_configured", lambda: True)
+    refused = [paid_usage.PaidUsageLimit("spent", None, reason="daily_budget")]
 
-    def verdict(*_pair):
-        merged_when_asked.append(index_rows("SELECT title FROM rolewatch_index.openings WHERE state='merged'"))
+    def verdict(first, _second):
+        if refused and first["title"] == "Data Engineer":
+            raise refused.pop()
+        asked.append(first["title"])
         return "different"
 
-    monkeypatch.setattr(index_dedup, "model_configured", lambda: True)
     monkeypatch.setattr(index_dedup, "model_verdict", verdict)
+    monkeypatch.setattr(index_dedup, "DEDUP_MODEL_CALLS_PER_PASS", 1)
+    monkeypatch.setattr(index_dedup, "DEDUP_CONCURRENCY", 1)
     index_dedup.dedup_tick()
-    assert merged_when_asked == [[{"title": "Nurse"}]]
+    assert index_rows("SELECT title FROM rolewatch_index.openings WHERE state='merged'") == [{"title": "Nurse"}]
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE dedup_checked_at IS NULL") == [{"n": 0}]
-    assert not index_dedup._needs_model
+    assert not asked
+    # A search picks the older copy of each. A refused call is asked again by a later pass, a pass asks up to its limit,
+    # and an answered pair is not asked again.
+    with store.db(control=True) as conn:
+        conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject) VALUES (%s,'person')", (LOCAL_WORKSPACE_ID,))
+        conn.execute("""INSERT INTO jobs(workspace_id,id,title,company,url,current_version,posting,opening_id)
+                        SELECT %s,title,title,'Acme','https://example.test','v1','{}',min(id)
+                        FROM rolewatch_index.openings WHERE title<>'Nurse' GROUP BY title""", (LOCAL_WORKSPACE_ID,))
+    for titles in ([], ["Data Engineer"], ["Data Engineer", "Analyst"], ["Data Engineer", "Analyst"]):
+        index_dedup.dedup_tick()
+        assert asked == titles
 
 
 def test_dedup_signs_each_opening_and_names_the_employer_by_its_best_spelling(boards):
@@ -1133,6 +1150,7 @@ def test_dedup_merges_one_copy_per_board_and_keeps_openings_a_board_lists_at_onc
     crawl(12)
     assert index_rows("SELECT count(*) AS n FROM rolewatch_index.openings WHERE state='merged'") == [{"n": 0}]
     index_dedup.dedup_tick()
+    index_dedup.dedup_tick()  # The third opening's candidate changed in the first pass.
     rows = index_rows("""SELECT state,merged_into IS NOT NULL AS merged,dedup_checked_at IS NOT NULL AS checked
                          FROM rolewatch_index.openings ORDER BY id""")
     assert rows == [{"state": "open", "merged": False, "checked": True},

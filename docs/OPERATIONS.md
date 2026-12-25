@@ -434,7 +434,7 @@ The worker also merges repeated openings on its own schedule, apart from the
 crawls: hourly, and again at once while a pass compared some. A pass stops after
 10 minutes or 400 model calls and leaves the rest for the next pass, the longest
 waiting first. Code decides every opening it can before the model is asked about
-any. Its model calls count against the background share of the
+any, and the model is asked only once a search has picked one of the two openings. Its model calls count against the background share of the
 [daily inference ceiling](#daily-inference-ceiling); when the share is spent,
 the openings that need one wait. Check the worker log for
 `index_dedup_pass`, `index_dedup_deferred`, and `index_dedup_failed`. A failed comparison or
