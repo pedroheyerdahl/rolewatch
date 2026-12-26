@@ -13,9 +13,9 @@ from . import application_stats, index_text, screening_runs
 from .api_responses import (ApplicationReport, ApplicationSaved, JobBrowse, JobDetail, JobMetadata, JobQueueCounts,
                             Restored, ScreeningFeedback, SkillAnalysis, SkillReport, Skipped)
 from .config import model_configured
-from .queues import (AD_TEXT, APPLICATIONS, ASSESSED_LOCATION_JOIN, CURRENT_PROFILE_QUESTION, DECIDED, INBOX_CANDIDATE,
+from .queues import (AD_TEXT, APPLICATIONS, ASSESSED_LOCATION_JOIN, CURRENT_PROFILE_QUESTION, DECIDED,
                      INBOX_FILTER, JOBS, LOCATION_SCOPE, NOT_BLOCKED, ON_BOARD, POSTING_CLOSED, QUESTION_FACT_ID, RECOMMENDED_K,
-                     REVIEW_GROUP_KEY, REVIEW_JOBS, SCREENED_OUT, SKIPPED, VISIBLE, review_ads)
+                     REVIEW_GROUP_KEY, REVIEW_JOBS, SCREENED_OUT, SCREENED_OUT_COUNT, SKIPPED, SURFACED, VISIBLE, review_ads)
 from .job_store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, JOB_TEXT, STATUSES, UNDONE_DECISION_EVENTS,
                         record_status)
 from .store import db
@@ -263,9 +263,9 @@ JOB_QUEUE_COUNTS = f"""
     SELECT review, applications, screened_out, skipped
     FROM (
         SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER}) AS review,
-               count(*) FILTER (WHERE {SCREENED_OUT}) AS screened_out
+               ({SCREENED_OUT_COUNT}) AS screened_out
         {REVIEW_JOBS}
-        WHERE {INBOX_CANDIDATE}
+        WHERE {SURFACED}
     ) inbox
     CROSS JOIN (
         SELECT count(*) FILTER (WHERE {APPLICATIONS}) AS applications,

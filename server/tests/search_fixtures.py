@@ -219,3 +219,4 @@ def record_absences(conn, job_ids):
     with _as_control(conn):
         conn.execute("""UPDATE rolewatch_index.openings SET state='closed',closed_at=now() WHERE id IN (
                             SELECT opening_id FROM jobs WHERE id=ANY(%s))""", (list(job_ids),))
+        conn.execute("UPDATE jobs SET live=false WHERE id=ANY(%s)", (list(job_ids),))

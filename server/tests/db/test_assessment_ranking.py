@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch.api_jobs import TITLE_CLOSENESS
 from rolewatch.evals.targets.screening import title_closeness
-from rolewatch.queues import AD_TEXT, INBOX_FILTER, REVIEW_JOBS
+from rolewatch.queues import AD_TEXT, INBOX_FILTER, REVIEW_JOBS, SCREENED_OUT_COUNT
 from rolewatch.workspace_store import profile_data, save_profile
 
 
@@ -178,3 +178,6 @@ def test_the_inbox_looks_its_jobs_and_results_up_by_index(conn):
     assert "using jobs_ad_text on jobs j" in lookup
     # A join that row-level security can't trust becomes a filter over every result of the workspace.
     assert any("Index Cond" in line and "version = CASE" in line for line in plan.splitlines()), plan
+    # The screened-out count reads results from its own index, without opening their rows.
+    count = "\n".join(row["QUERY PLAN"] for row in conn.execute(f"EXPLAIN {SCREENED_OUT_COUNT}"))
+    assert "Index Only Scan using assessments_excluding on assessments current_assessment" in count, count

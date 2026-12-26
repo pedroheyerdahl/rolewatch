@@ -483,6 +483,9 @@ def ingest_posting(conn, opening, profile, run_id, *, ranked=False):
     job_id = job["id"] if job else posting_id(posting)
     if job is None or job["opening_id"] != opening["id"] or (ranked and not job["ranked"]):
         conn.execute("UPDATE jobs SET opening_id=%s,ranked=ranked OR %s WHERE id=%s", (opening["id"], ranked, job_id))
+        # The job now holds a key-share lock on its opening, so a crawl closing that one has committed or will see the job.
+        conn.execute("""UPDATE jobs SET live=o.state='open' FROM rolewatch_index.openings o
+                        WHERE o.id=jobs.opening_id AND jobs.id=%s""", (job_id,))
     return job_id, queued
 
 
