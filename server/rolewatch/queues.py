@@ -7,15 +7,17 @@ from .eligibility import LOCATION_CRITERIA
 # The worker supplies its own a when evaluating the current assessment.
 # No COALESCE in the join: row-level security keeps PostgreSQL from looking a row up by an expression that has one, and it
 # reads every assessment of the workspace instead.
-JOBS = """FROM jobs j
-LEFT JOIN assessments current_assessment ON current_assessment.version = j.current_version
-    AND current_assessment.workspace_id = j.workspace_id
-LEFT JOIN assessments a ON a.version = CASE
+DISPLAYED_VERSION = """CASE
     WHEN current_assessment.state = 'cancelled' THEN j.previous_assessment_version
     WHEN current_assessment.state IN ('queued', 'running', 'error', 'superseded')
         AND j.previous_assessment_version IS NOT NULL THEN j.previous_assessment_version
     ELSE j.current_version
-END AND a.workspace_id = j.workspace_id"""
+END"""
+CURRENT_ASSESSMENT = """assessments current_assessment ON current_assessment.version = j.current_version
+    AND current_assessment.workspace_id = j.workspace_id"""
+JOBS = f"""FROM jobs j
+LEFT JOIN {CURRENT_ASSESSMENT}
+LEFT JOIN assessments a ON a.version = {DISPLAYED_VERSION} AND a.workspace_id = j.workspace_id"""
 
 # A job is one opening of the shared index. One decided before the index held its opening names none, and so does a
 # touched copy of a job that already has the opening.
@@ -23,13 +25,13 @@ INDEX_TRACKED = "j.opening_id IS NOT NULL"
 # A company the workspace covers, `c`, holds an opening by its registry key or by the board the workspace gave for it.
 COVERS = """(c.key={employer_key} OR EXISTS (SELECT FROM rolewatch_index.posting_presence p
     WHERE p.opening_id={opening_id} AND p.source_id=c.source_id AND p.present))"""
+# The opening is open. index_openings.refresh_openings opens and closes one and marks its jobs, so an inbox reads none.
+LIVE = f"({INDEX_TRACKED} AND j.live)"
 # An opening below a search's ranking cut stays while the person decided on it or covers its company.
-ON_BOARD = f"""EXISTS (
-        SELECT FROM rolewatch_index.openings o WHERE o.id=j.opening_id AND o.state='open'
-        AND (j.ranked OR j.status<>'Not applied yet' OR EXISTS (
-            SELECT FROM covered_companies c
-            WHERE c.workspace_id=j.workspace_id AND {COVERS.format(employer_key="o.employer_key", opening_id="o.id")}
-        )))"""
+ON_BOARD = f"""({LIVE} AND (j.ranked OR j.status<>'Not applied yet' OR EXISTS (
+        SELECT FROM rolewatch_index.openings o JOIN covered_companies c ON c.workspace_id=j.workspace_id
+            AND {COVERS.format(employer_key="o.employer_key", opening_id="o.id")}
+        WHERE o.id=j.opening_id)))"""
 # An application's posting is gone: the index tracked it and no longer lists it. Nothing says when an untracked one left.
 POSTING_CLOSED = f"NOT {ON_BOARD} AND {INDEX_TRACKED}"
 AWAITING_DECISION = "j.status = 'Not applied yet'"
@@ -37,8 +39,6 @@ DECIDED = f"NOT ({AWAITING_DECISION})"
 SKIPPED = "j.status = 'Decided not to apply'"
 APPLICATIONS = f"{DECIDED} AND NOT ({SKIPPED})"
 OPEN = f"{AWAITING_DECISION} AND {ON_BOARD}"
-INBOX_CANDIDATE = f"""{AWAITING_DECISION}
-    AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
 # Screening marks a job the first time a result puts it in the inbox. Most jobs never get there, so the inbox starts from
 # the marked or restored ones, through the jobs_seen index, instead of reading every result.
 SURFACED = "(j.surfaced_at IS NOT NULL OR j.restore_override IS NOT NULL)"
@@ -64,7 +64,7 @@ QUESTION_FACT_ID = "a.result#>>'{profile_question,fact_id}'"
 CURRENT_PROFILE_QUESTION = f"""({OPEN}) AND {NOT_BLOCKED} AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
     AND a.version=j.current_version AND a.state='complete' AND a.result->>'outcome'='needs_review'
     AND {QUESTION_FACT_ID} IS NOT NULL AND {POSTING_UNVERIFIED} IS NOT TRUE"""
-UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
+UNACTED = f"""{AWAITING_DECISION} AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped') AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 # The outcomes that put a job in the inbox.
 INBOX_OUTCOMES = ("strong", "plausible", "needs_review")
@@ -78,8 +78,18 @@ SHOWN_RESULT = f"""(a.version=j.current_version OR current_assessment.state NOT 
 TO_REVIEW = f"""{UNACTED} AND {SURFACED} AND (({INBOX_ASSESSMENT} AND {SHOWN_RESULT}
     AND {POSTING_UNVERIFIED} IS NOT TRUE AND {WORKDAY_REPLACEMENT_PENDING} IS NOT TRUE)
     OR j.restore_override IS NOT NULL)"""
-SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
-                   OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
+EXCLUDED = f"({LOCATION_SCOPE}='excluded' OR (a.state='complete' AND a.result->>'outcome'='excluded'))"
+SCREENED_OUT = f"{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND {EXCLUDED}"
+# How many jobs SCREENED_OUT holds. Most of an account's jobs are, so the count reads them and their results from two
+# indexes made for it (jobs_undecided, assessments_excluding) instead of the tables. The first condition is the second
+# index's own: a complete result in it excludes the job, and one still being checked needs its displayed result.
+SCREENED_OUT_COUNT = f"""SELECT count(*) FROM jobs j
+    JOIN {CURRENT_ASSESSMENT}
+        AND (current_assessment.state<>'complete' OR current_assessment.result->>'outcome'='excluded'
+             OR current_assessment.result->>'location_scope'='excluded')
+    WHERE {OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND (current_assessment.state='complete' OR EXISTS (
+        SELECT FROM assessments a
+        WHERE a.version={DISPLAYED_VERSION} AND a.workspace_id=j.workspace_id AND {EXCLUDED}))"""
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"
 # Recommended order fuses two orders by rank: a job at place p of one adds 1/(RECOMMENDED_K + p). 60 is the usual constant.
 RECOMMENDED_K = 60
@@ -105,8 +115,11 @@ AD_TEXT = "CASE WHEN j.undated_digest IS NULL THEN j.description_digest ELSE j.u
 # in the place they are listed under. Any other job is a separate one in each place. The card shows a copy that hires
 # where the person lives, if one does. A decision keeps its own job, and takes the other copies out of review,
 # except that skipping a copy that does not hire there leaves one that does.
+# An ad no other job shares needs no group, so only the jobs of a shared one read their results and openings here.
 def review_ads(*, same_text=False):
-    candidates = f"AND {AD_TEXT}=%(text)s" if same_text else ""
+    candidates = f"AND {AD_TEXT}=%(text)s" if same_text else f"""AND j.id IN (
+            SELECT id FROM (SELECT j.id, count(*) OVER (PARTITION BY j.employer_key, {AD_TEXT}) AS copies
+                            FROM jobs j WHERE {SEEN}) ads WHERE copies>1)"""
     return f"""
     SELECT *, CASE WHEN eligible THEN bool_and(undecided OR skipped AND NOT eligible) OVER (PARTITION BY group_key)
                    ELSE bool_and(undecided) OVER (PARTITION BY group_key) END AS in_review

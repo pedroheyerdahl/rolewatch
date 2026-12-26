@@ -104,6 +104,7 @@ def test_concurrent_boards_advance_the_revision_only_when_the_last_posting_close
         assert sorted(pool.map(close, ("custom:1", "custom:2"))) == [0, 1]
     with store.bind_workspace(workspace), store.db() as conn:
         assert conn.execute("SELECT revision FROM inbox_revision").fetchone() == {"revision": 1}
+        assert conn.execute("SELECT live FROM jobs").fetchone() == {"live": False}
 
 
 def test_closure_audit_reads_boards_again_and_saves_a_weekly_scorecard_of_wrong_opens_and_closes(boards):

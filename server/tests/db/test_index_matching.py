@@ -796,6 +796,8 @@ def test_live_match_resolves_reversed_openings_as_separate_jobs(match_search, mo
         assert links[owned] == prior["id"]
         job_store.record_status(conn, links[owned], "Submitted")
         assert index_work.decided_openings(conn) == [owned]
+        assert conn.execute("""SELECT bool_and(j.live=(o.state='open')) AS agree
+                               FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id""").fetchone()["agree"]
 
 
 def test_a_crawl_refreshes_review_and_applications_when_openings_close_or_reopen(match_search, boards, monkeypatch):

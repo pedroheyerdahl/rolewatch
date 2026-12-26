@@ -14,7 +14,7 @@ from . import discovery_store, index_openings, index_text, source_http, store
 from .boards import ADAPTERS, url_identity_key, validate_source
 from .boards.common import exact_routes
 from .collector import collect, collect_boards
-from .queues import AWAITING_DECISION, INBOX_ASSESSMENT, JOBS, LOCATION_SCOPE
+from .queues import AWAITING_DECISION, INBOX_ASSESSMENT, JOBS, LIVE, LOCATION_SCOPE
 from .store import bind_connection_pool, connection_pool, db
 from .telemetry import event
 
@@ -46,8 +46,7 @@ def sample(conn):
         WITH shown AS (
             SELECT opening_id FROM (
                 SELECT DISTINCT j.opening_id {JOBS}
-                JOIN rolewatch_index.openings o ON o.id=j.opening_id AND o.state='open'
-                WHERE {AWAITING_DECISION} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL)
+                WHERE {AWAITING_DECISION} AND {LIVE} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL)
                   AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)
                   AND NOT EXISTS (SELECT FROM employer_exclusions e WHERE e.workspace_id=j.workspace_id
                                   AND e.key=j.employer_key)

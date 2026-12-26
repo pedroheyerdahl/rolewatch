@@ -109,7 +109,8 @@ def merge_openings(conn, opening_id, into_id, method, evidence, *, revisions=Non
     # Screening locks an account's jobs in this order too.
     conn.execute("SELECT 1 FROM jobs WHERE opening_id IN (%s,%s) ORDER BY workspace_id,id FOR UPDATE", (opening_id, into_id))
     affected.update(row["workspace_id"] for row in conn.execute(
-        "UPDATE jobs SET opening_id=%s WHERE opening_id=%s RETURNING workspace_id", (into_id, opening_id)))
+        """UPDATE jobs SET opening_id=o.id,live=o.state='open' FROM rolewatch_index.openings o
+           WHERE o.id=%s AND jobs.opening_id=%s RETURNING workspace_id""", (into_id, opening_id)))
     keep_one_job(conn, [into_id], revisions=affected)
     conn.execute("""INSERT INTO rolewatch_index.opening_merges
                         (opening_id,into_id,method,evidence,keys_added,posting_keys)
@@ -160,8 +161,15 @@ def refresh_openings(conn, opening_ids, *, revisions=None):
           [row["present"] for row in latest], opening_ids)).fetchall()
     changed = [row["id"] for row in rows if (row["was"] == "open") != (row["state"] == "open")]
     if changed:
-        affected = {row["workspace_id"] for row in conn.execute(
-            "SELECT DISTINCT workspace_id FROM jobs WHERE opening_id=ANY(%s)", (changed,))}
+        # Screening locks an account's jobs in this order too.
+        affected = {row["workspace_id"] for row in conn.execute("""
+            WITH changed_jobs AS (
+                SELECT j.workspace_id,j.id,o.state='open' AS live
+                FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id
+                WHERE j.opening_id=ANY(%s) ORDER BY j.workspace_id,j.id FOR UPDATE OF j
+            )
+            UPDATE jobs j SET live=c.live FROM changed_jobs c
+            WHERE (j.workspace_id,j.id)=(c.workspace_id,c.id) RETURNING j.workspace_id""", (changed,))}
         if revisions is None:
             revise_inboxes(conn, affected)
         else:
@@ -193,7 +201,7 @@ def unmerge_opening(conn, opening_id):
                SELECT workspace_id,id FROM jobs WHERE (opening_id=%s OR opening_id IS NULL)
                AND posting->>'key'=ANY(%s) ORDER BY workspace_id,id FOR UPDATE
            )
-           UPDATE jobs j SET opening_id=%s FROM returning_jobs r
+           UPDATE jobs j SET opening_id=%s,live=false FROM returning_jobs r
            WHERE (j.workspace_id,j.id)=(r.workspace_id,r.id) RETURNING j.workspace_id""",
         (into_id, merge["posting_keys"], opening_id))}
     keep_one_job(conn, [opening_id], revisions=affected)

@@ -126,13 +126,14 @@ def test_the_upgrade_gives_each_job_one_opening(unmigrated_database, monkeypatch
     migrations.migrate(provision_local=True)
 
     with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
-        jobs = {row.pop("id"): row for row in conn.execute("SELECT id,opening_id,ranked,posting FROM jobs")}
+        jobs = {row.pop("id"): row for row in conn.execute("SELECT id,opening_id,ranked,live,posting FROM jobs")}
         # `copy` was never acted on, so it goes, and what it ranked for stays with the application. `split` is still open
         # under the opening its first posting merged into, so it is one more copy.
         # `a stale copy` was judged on a posting the opening no longer shows.
         assert {job_id: (job["opening_id"], job["ranked"]) for job_id, job in jobs.items()} == {
             "applied": (openings["kept"], True), "reopened": (None, False), "alone": (openings["closed"], False),
             "imported": (openings["imported"], False), "tracked": (openings["tracked"], False), "unknown": (None, False)}
+        assert {job_id for job_id, job in jobs.items() if job["opening_id"] and job["live"]} == {"applied", "tracked"}
         assert {row["job_id"] for row in conn.execute("SELECT job_id FROM assessments")} == jobs.keys()
         assert jobs["applied"]["posting"]["raw"] == OLD["raw"]
         assert jobs["alone"]["posting"] == {"key": "lever:acme:alone", "location": "Remote", "index_board_version": "aa"}

@@ -8,14 +8,13 @@ from psycopg.errors import LockNotAvailable
 from . import index_text, index_version
 from .description_facts import with_title_level
 from .posting_facts import PostingFacts
-from .queues import DECIDED
+from .queues import DECIDED, LIVE
 from .telemetry import event
 
 
 def decided_openings(conn):
     return [row["opening_id"] for row in conn.execute(f"""
-        SELECT j.opening_id FROM jobs j JOIN rolewatch_index.openings o ON o.id=j.opening_id
-        WHERE {DECIDED} AND o.state='open'""")]
+        SELECT j.opening_id FROM jobs j WHERE {DECIDED} AND {LIVE}""")]
 
 
 # The open openings of a covered company `c`: the ones queues.COVERS keeps on a board.
