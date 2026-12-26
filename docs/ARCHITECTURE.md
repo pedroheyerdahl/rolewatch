@@ -127,7 +127,9 @@ the copies with the same employer, role and text, whatever posting date the text
 states, as one card, keeps an on-site or hybrid job apart in each place, and lets the user choose which posting to act on. A
 decision on one copy takes the others out of review, except that skipping a copy
 that does not hire where the person lives leaves one that does. Failed reads and
-drops in search ranking preserve the last known state.
+drops in search ranking preserve the last known state. Each job carries whether its
+opening is still open (`jobs.live`), set where the index opens and closes openings,
+so the inbox does not look every opening up.
 
 A job saved before the index existed has no index version. Only the ones a person
 decided on remain, as history. One a person reopens reads the version its

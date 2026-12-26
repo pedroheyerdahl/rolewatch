@@ -13,9 +13,10 @@ DISPLAYED_VERSION = """CASE
         AND j.previous_assessment_version IS NOT NULL THEN j.previous_assessment_version
     ELSE j.current_version
 END"""
+CURRENT_ASSESSMENT = """assessments current_assessment ON current_assessment.version = j.current_version
+    AND current_assessment.workspace_id = j.workspace_id"""
 JOBS = f"""FROM jobs j
-LEFT JOIN assessments current_assessment ON current_assessment.version = j.current_version
-    AND current_assessment.workspace_id = j.workspace_id
+LEFT JOIN {CURRENT_ASSESSMENT}
 LEFT JOIN assessments a ON a.version = {DISPLAYED_VERSION} AND a.workspace_id = j.workspace_id"""
 
 # A job is one opening of the shared index. One decided before the index held its opening names none, and so does a
@@ -24,9 +25,10 @@ INDEX_TRACKED = "j.opening_id IS NOT NULL"
 # A company the workspace covers, `c`, holds an opening by its registry key or by the board the workspace gave for it.
 COVERS = """(c.key={employer_key} OR EXISTS (SELECT FROM rolewatch_index.posting_presence p
     WHERE p.opening_id={opening_id} AND p.source_id=c.source_id AND p.present))"""
-# An opening below a search's ranking cut stays while the person decided on it or covers its company. The job says
-# whether its opening is open (index_openings.refresh_openings), so an inbox reads no opening for the others.
-ON_BOARD = f"""({INDEX_TRACKED} AND j.live AND (j.ranked OR j.status<>'Not applied yet' OR EXISTS (
+# The opening is open. index_openings.refresh_openings opens and closes one and marks its jobs, so an inbox reads none.
+LIVE = f"({INDEX_TRACKED} AND j.live)"
+# An opening below a search's ranking cut stays while the person decided on it or covers its company.
+ON_BOARD = f"""({LIVE} AND (j.ranked OR j.status<>'Not applied yet' OR EXISTS (
         SELECT FROM rolewatch_index.openings o JOIN covered_companies c ON c.workspace_id=j.workspace_id
             AND {COVERS.format(employer_key="o.employer_key", opening_id="o.id")}
         WHERE o.id=j.opening_id)))"""
@@ -37,8 +39,6 @@ DECIDED = f"NOT ({AWAITING_DECISION})"
 SKIPPED = "j.status = 'Decided not to apply'"
 APPLICATIONS = f"{DECIDED} AND NOT ({SKIPPED})"
 OPEN = f"{AWAITING_DECISION} AND {ON_BOARD}"
-INBOX_CANDIDATE = f"""{AWAITING_DECISION}
-    AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
 # Screening marks a job the first time a result puts it in the inbox. Most jobs never get there, so the inbox starts from
 # the marked or restored ones, through the jobs_seen index, instead of reading every result.
 SURFACED = "(j.surfaced_at IS NOT NULL OR j.restore_override IS NOT NULL)"
@@ -64,7 +64,7 @@ QUESTION_FACT_ID = "a.result#>>'{profile_question,fact_id}'"
 CURRENT_PROFILE_QUESTION = f"""({OPEN}) AND {NOT_BLOCKED} AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
     AND a.version=j.current_version AND a.state='complete' AND a.result->>'outcome'='needs_review'
     AND {QUESTION_FACT_ID} IS NOT NULL AND {POSTING_UNVERIFIED} IS NOT TRUE"""
-UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
+UNACTED = f"""{AWAITING_DECISION} AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped') AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 # The outcomes that put a job in the inbox.
 INBOX_OUTCOMES = ("strong", "plausible", "needs_review")
@@ -84,8 +84,7 @@ SCREENED_OUT = f"{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND {EXCLUDED}"
 # indexes made for it (jobs_undecided, assessments_excluding) instead of the tables. The first condition is the second
 # index's own: a complete result in it excludes the job, and one still being checked needs its displayed result.
 SCREENED_OUT_COUNT = f"""SELECT count(*) FROM jobs j
-    JOIN assessments current_assessment ON current_assessment.version=j.current_version
-        AND current_assessment.workspace_id=j.workspace_id
+    JOIN {CURRENT_ASSESSMENT}
         AND (current_assessment.state<>'complete' OR current_assessment.result->>'outcome'='excluded'
              OR current_assessment.result->>'location_scope'='excluded')
     WHERE {OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND (current_assessment.state='complete' OR EXISTS (
