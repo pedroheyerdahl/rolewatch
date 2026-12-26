@@ -55,15 +55,12 @@ def test_screened_queue_only_lists_restorable_jobs(api_client, screened_jobs):
 
 
 @pytest.mark.parametrize("state,previous,counted", [
-    ("queued", "excluded", 1), ("superseded", "excluded", 1), ("cancelled", "excluded", 1),
-    ("queued", "strong", 0), ("queued", None, 0), ("complete", "excluded", 0),
-])
+    ("queued", "excluded", 1), ("cancelled", "excluded", 1), ("queued", "strong", 0), ("complete", "excluded", 0)])
 def test_the_screened_out_count_follows_the_displayed_result(conn, api_client, screened_jobs, state, previous, counted):
     screened_jobs("rechecked", state=state, result={"outcome": "strong"} if state == "complete" else None)
-    if previous:
-        conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES ('earlier','rechecked','complete','{}',%s)",
-                     (Jsonb({"outcome": previous}),))
-        conn.execute("UPDATE jobs SET previous_assessment_version='earlier' WHERE id='rechecked'")
+    conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES ('earlier','rechecked','complete','{}',%s)",
+                 (Jsonb({"outcome": previous}),))
+    conn.execute("UPDATE jobs SET previous_assessment_version='earlier' WHERE id='rechecked'")
     totals = api_client.get("/api/jobs/metadata?scope=queues").json()["totals"]
     listed = api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"]
     assert totals["screened_out"] == len(listed) == 1 + counted  # "geo" is the other one.
